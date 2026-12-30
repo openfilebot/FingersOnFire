@@ -37,7 +37,8 @@ class WalletLink(
     private val relay: String = "wss://relay.walletconnect.org",
     private val now: () -> Long = System::currentTimeMillis,
 ) : Account {
-    private class Session(val topic: String, val key: ByteArray, val address: String, val chains: List<Long>, val back: String, val until: Long)
+    /** [seed] is who the game was to the relay when it joined: the relay takes messages from nobody else. */
+    private class Session(val topic: String, val key: ByteArray, val address: String, val chains: List<Long>, val back: String, val until: Long, val seed: ByteArray?)
 
     private val random = SecureRandom()
     @Volatile private var session: Session? = load()
@@ -58,13 +59,13 @@ class WalletLink(
     private fun load(): Session? = try {
         keep.read(NAME)?.let { Json.parse(it.toByteArray()).obj() }?.let { o ->
             val key = unhex(o["key"].text()) ?: return@let null
-            Session(o["topic"].text(), key, o["address"].text(), o["chains"].list().map { it.num().toLong() }, o["back"].text(), o["until"].num().toLong()).takeIf { key.size == 32 && ADDRESS.matches(it.address) }
+            Session(o["topic"].text(), key, o["address"].text(), o["chains"].list().map { it.num().toLong() }, o["back"].text(), o["until"].num().toLong(), unhex(o["seed"].text())?.takeIf { it.size == 32 }).takeIf { key.size == 32 && ADDRESS.matches(it.address) }
         }
     } catch (e: FormatException) { null }
 
     private fun store(s: Session?) {
         session = s
-        keep.write(NAME, s?.let { """{"topic":"${it.topic}","key":"${it.key.hex()}","address":"${it.address}","chains":${it.chains},"back":${quote(it.back)},"until":${it.until}}""" })
+        keep.write(NAME, s?.let { """{"topic":"${it.topic}","key":"${it.key.hex()}","address":"${it.address}","chains":${it.chains},"back":${quote(it.back)},"until":${it.until}${it.seed?.let { seed -> ",\"seed\":\"${seed.hex()}\"" }.orEmpty()}}""" })
     }
 
     /** Stops waiting, from another thread. */
@@ -77,7 +78,8 @@ class WalletLink(
         val pairing = ByteArray(32).also(random::nextBytes).hex()
         val secret = ByteArray(32).also(random::nextBytes)
         val until = now() / 1000 + WAIT_S
-        return talk { l ->
+        val seed = ByteArray(32).also(random::nextBytes)
+        return talk(seed) { l ->
             l.subscribe(pairing, shared)
             val chains = Chain.entries.joinToString(",") { "\"eip155:${it.id}\"" }
             val ask = l.send(pairing, shared, "wc_sessionPropose", """{"requiredNamespaces":{},"optionalNamespaces":{"eip155":{"chains":[$chains],"methods":["eth_signTypedData_v4","eth_signTypedData"],"events":["accountsChanged","chainChanged"]}},"relays":[{"protocol":"irn"}],"proposer":{"publicKey":"${Curves.x25519(secret).hex()}","metadata":$ABOUT},"expiryTimestamp":$until}""", 1100, true)
@@ -92,7 +94,7 @@ class WalletLink(
             val accounts = p["namespaces"].obj()["eip155"].obj()["accounts"].list().map { it.text().split(':') }.filter { it.size == 3 && it[0] == "eip155" && ADDRESS.matches(it[2]) }
             val mine = accounts.firstOrNull()?.get(2) ?: throw FormatException("The wallet shared no account.")
             l.reply(topic, key, settled, 1103)
-            val s = Session(topic, key, mine, accounts.filter { it[2].equals(mine, true) }.mapNotNull { it[1].toLongOrNull() }.distinct(), p["controller"].obj()["metadata"].obj()["redirect"].obj()["native"].text().take(200), p["expiry"].num().toLong())
+            val s = Session(topic, key, mine, accounts.filter { it[2].equals(mine, true) }.mapNotNull { it[1].toLongOrNull() }.distinct(), p["controller"].obj()["metadata"].obj()["redirect"].obj()["native"].text().take(200), p["expiry"].num().toLong(), seed)
             store(s)
             mine
         }
@@ -102,10 +104,11 @@ class WalletLink(
     override fun sign(typedData: String): String {
         val s = session ?: throw FormatException("Connect your account first.")
         if (s.until * 1000 <= now()) throw FormatException("Your wallet's connection has run out. Disconnect, and connect again.")
+        val seed = s.seed ?: throw FormatException("Your wallet has to be connected afresh. Disconnect, and connect again.")
         val chain = Json.parse(typedData.toByteArray()).obj()["domain"].obj()["chainId"].num().toLong()
         val on = if (chain in s.chains || s.chains.isEmpty()) chain else throw FormatException("Your wallet did not allow the network this is on. Disconnect, and connect again with that network switched on.")
         val until = now() / 1000 + WAIT_S
-        return talk { l ->
+        return talk(seed) { l ->
             l.subscribe(s.topic, s.key)
             val ask = l.send(s.topic, s.key, "wc_sessionRequest", """{"request":{"method":"eth_signTypedData_v4","params":["${s.address}",${quote(typedData)}],"expiryTimestamp":$until},"chainId":"eip155:$on"}""", 1108, true)
             asking = true
@@ -118,21 +121,21 @@ class WalletLink(
     fun leave() {
         val s = session ?: return
         store(null)
-        try { talk { l -> l.send(s.topic, s.key, "wc_sessionDelete", """{"code":6000,"message":"The player disconnected."}""", 1112, false) } } catch (_: FormatException) {}
+        val seed = s.seed ?: return
+        try { talk(seed) { l -> l.send(s.topic, s.key, "wc_sessionDelete", """{"code":6000,"message":"The player disconnected."}""", 1112, false) } } catch (_: FormatException) {}
     }
 
-    private fun <T> talk(body: (Talk) -> T): T {
+    private fun <T> talk(seed: ByteArray, body: (Talk) -> T): T {
         stopped = false
-        val l = try { dial.open("$relay/?auth=${pass()}&projectId=$projectId") } catch (e: IOException) { throw FormatException("The wallet's relay could not be reached.") }
+        val l = try { dial.open("$relay/?auth=${pass(seed)}&projectId=$projectId") } catch (e: IOException) { throw FormatException("The wallet's relay could not be reached.") }
         line = l
         try { return body(Talk(l)) }
         catch (e: IOException) { throw FormatException(if (stopped) "Stopped." else "The line to the wallet was lost. Try again.") }
         finally { line = null; link = null; asking = false; l.close() }
     }
 
-    /** A pass for the relay, signed with a key made for this one call: it says who is calling, not who the player is. */
-    private fun pass(): String {
-        val seed = ByteArray(32).also(random::nextBytes)
+    /** A pass for the relay, signed with a key made for this one session: it says who is calling, not who the player is. */
+    private fun pass(seed: ByteArray): String {
         fun part(s: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(s.toByteArray())
         val t = now() / 1000
         val who = "did:key:z" + base58(byteArrayOf(0xED.toByte(), 1) + Curves.ed25519Public(seed))

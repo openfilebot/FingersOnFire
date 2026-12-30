@@ -34,10 +34,13 @@ private object Theirs {
 class Phone(val account: String = "0x52908400098527886E0F7030069857D2E4169EE7", var mood: String = "yes", val chains: List<Long> = listOf(1, 11155111)) : Dial {
     val urls = ArrayList<String>(); val seen = ArrayList<String>(); val shown = ArrayList<String>(); val tags = ArrayList<Int>(); var signed: String? = null
     private val box = HashMap<String, ArrayDeque<String>>(); private val subs = HashSet<String>(); private var out = LinkedBlockingQueue<String>(); private var ids = 5000L; private val keys = HashMap<String, ByteArray>(); var drop = false; var shut = 0
+    /** The relay lets nobody into a topic but who first subscribed to it, told apart by the name their pass is signed with. */
+    private val members = HashMap<String, String>()
     private fun deliver(topic: String, m: String) { if (topic in subs) out += """{"id":${ids++},"jsonrpc":"2.0","method":"irn_subscription","params":{"id":"s","data":{"topic":"$topic","message":"$m","publishedAt":1,"tag":0}}}""" else box.getOrPut(topic) { ArrayDeque() } += m }
-    override fun open(url: String): Line { urls += url; out = LinkedBlockingQueue(); subs.clear(); return object : Line {
+    override fun open(url: String): Line { urls += url; out = LinkedBlockingQueue(); subs.clear(); val who = Json.parse(Base64.getUrlDecoder().decode(url.substringAfter("auth=").substringBefore('&').split('.')[1])).obj()["iss"].text(); return object : Line {
         var closed = false
         override fun send(s: String) { if (closed) throw IOException("closed"); val m = Json.parse(s.toByteArray()).obj(); val p = m["params"].obj()
+            if (members.getOrPut(p["topic"].text()) { who } != who && "topic" in p) { out += """{"id":${m["id"].num().toLong()},"jsonrpc":"2.0","error":{"code":3000,"message":"Topic service: Topic(NotParticipant)"}}"""; return }
             when (m["method"].text()) {
                 "irn_subscribe" -> { val t = p["topic"].text(); subs += t; out += """{"id":${m["id"].num().toLong()},"jsonrpc":"2.0","result":"sub"}"""; box.remove(t)?.forEach { deliver(t, it) } }
                 "irn_publish" -> { tags += p["tag"].int(); out += """{"id":${m["id"].num().toLong()},"jsonrpc":"2.0","result":true}"""; keys[p["topic"].text()]?.let { wallet(p["topic"].text(), it, Theirs.open(it, p["message"].text())) } ?: box.getOrPut("to " + p["topic"].text()) { ArrayDeque() }.add(p["message"].text()) }
@@ -114,6 +117,7 @@ val wireTest = suite("wire") {
         var t = 1_000_000_000_000L; val quiet = Phone(mood = "silent"); same("The wallet did not answer in time.", why { WalletLink(k, "a", quiet, quiet::open2, now = { t += 1500; t }).connect() })
         val gone = Phone(); same("The line to the wallet was lost. Try again.", why { WalletLink(k, "a", gone, { gone.drop = true }).connect() }); same("The wallet's relay could not be reached.", why { WalletLink(k, "a", { throw IOException() }).connect() }); same(true, "without a relay number" in why { WalletLink(k, "", gone, {}).connect() })
         val p = Phone(); val w = WalletLink(k, "a", p, p::open2, p::open2); w.connect(); p.mood = "no"; same("You did not sign, so it was not opened.", why { w.sign("""{"domain":{"chainId":1}}""") }); p.mood = "leave"; same("The wallet ended the connection. Connect again.", why { w.sign("""{"domain":{"chainId":1}}""") }); same(null, w.address); same("Connect your account first.", why { w.sign("{}") })
+        p.mood = "yes"; w.connect(); k.all["wallet"] = k.all["wallet"]!!.replace(Regex(",\"seed\":\"[0-9a-f]{64}\""), ""); val older = WalletLink(k, "a", p, p::open2); same(p.account, older.address); val calls = p.urls.size; same("Your wallet has to be connected afresh. Disconnect, and connect again.", why { older.sign("""{"domain":{"chainId":1}}""") }); older.leave(); same(null, older.address); same(calls, p.urls.size, "nothing to say to a relay that would not listen")
         k.all["wallet"] = """{"topic":"x","key":"00"}"""; same(null, WalletLink(k, "a", p, {}).address); k.all["wallet"] = "nonsense"; same(null, WalletLink(k, "a", p, {}).address)
     }
     case("the unlock service: names, signatures and requests agree with the reference's fixed values") {
