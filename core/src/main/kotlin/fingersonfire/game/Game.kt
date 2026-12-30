@@ -20,7 +20,7 @@ import fingersonfire.ui.*
  * functions for mouse, fingers and keys; [render] belongs to the audio thread and [heard] to the input thread.
  */
 class Game(g: Gfx, private val host: Host) {
-    private enum class At(val hears: Boolean = false) { HOME, SONG, PLAY(true), JAM(true), GEAR, SETUP(true), TUNE(true), CHECK(true), SETTINGS, READING, ACCOUNT, WELCOME, REPORT, ARCADE }
+    private enum class At(val hears: Boolean = false) { HOME, SONG, PLAY(true), JAM(true), GEAR, SETUP(true), TUNE(true), SETTINGS, READING, ACCOUNT, WELCOME, REPORT, ARCADE }
 
     private val d = Desk(g, host)
     private val ui = d.ui
@@ -124,7 +124,6 @@ class Game(g: Gfx, private val host: Host) {
             At.REPORT -> reporting()
             At.SETUP -> if (setup?.frame() != false) { setup = null; at = At.SETTINGS }
             At.TUNE -> tuning()
-            At.CHECK -> checking()
             At.SETTINGS -> settingsPage()
             At.READING -> reading()
             At.ACCOUNT -> account()
@@ -151,7 +150,6 @@ class Game(g: Gfx, private val host: Host) {
             At.JAM -> free?.input(x, n)
             At.SETUP -> setup?.input(x, n)
             At.TUNE -> tuner?.input(x, n)
-            At.CHECK -> check?.input(x, n)
             else -> {}
         }
     }
@@ -179,7 +177,7 @@ class Game(g: Gfx, private val host: Host) {
             is Ask.Song -> open(ask.id) {}
             is Ask.Do -> begin(ask.task)
             Ask.Jam -> { playFreely(); d.chain.tone = Tone.BUILT_IN[tone]; at = At.JAM }
-            Ask.Tune -> tune(null, At.HOME, null)
+            Ask.Tune -> tune(false, null, At.HOME, null)
             Ask.Arcade -> enter(all.firstOrNull { it.id == d.scores.song && it.state == null }?.id ?: all.first { it.state == null }.id, At.HOME)
             Ask.Gear -> at = At.GEAR
             Ask.Settings -> at = At.SETTINGS
@@ -312,7 +310,7 @@ class Game(g: Gfx, private val host: Host) {
             is Ask.PlayAll -> through(ask.explore)
             Ask.Arcade -> enter(songId, At.SONG)
             is Ask.Notes -> notes = ask.share
-            Ask.Tune -> if (s.by != 0) { song = s.plain; news = "The song sounds as it was recorded again." } else tune(p, At.SONG, null)
+            Ask.Tune -> if (s.by != 0) { song = s.plain; news = "The song sounds as it was recorded again." } else tune(p.info.bass, p, At.SONG, null)
             Ask.About -> { val c = host.source.cards.firstOrNull { it.id == songId }; report = Reported(songId, s.title, c?.artist ?: s.artist, c?.owner.orEmpty(), At.SONG); d.note = null; at = At.REPORT }
             else -> {}
         }
@@ -326,7 +324,7 @@ class Game(g: Gfx, private val host: Host) {
     /** The chosen part, with all its notes or the share asked for. */
     private fun chosen(): Part { val s = song!!; val p = s.parts[part]; return if (notes > 0.95f) p else s.easier(p, notes.toDouble()) }
 
-    private fun practise(k: Int): Unit = stringsFirst { inTune({ chosen() }) {
+    private fun practise(k: Int): Unit = inTune({ chosen() }) {
         val s = song ?: return@inTune
         val piece = s.maps[part].pieces[k]
         val span = piece.places[0]
@@ -334,15 +332,15 @@ class Game(g: Gfx, private val host: Host) {
         // What was learned is only checked; the rest begins where it last went well.
         val speed = when { known == null -> 0.7; known.memory.learned -> 1.0; known.best >= 0.8 -> known.speed.coerceAtMost(1.0); else -> max(0.5, known.speed - 0.15) }
         start(At.SONG) { Play(d, s, songId, part, chosen(), span.from, span.to, piece.name, false, false, speed, span.from, notes > 0.95f) }
-    } }
+    }
 
-    private fun through(explore: Boolean, from: Double? = null): Unit = stringsFirst { inTune({ if (explore) null else chosen() }) {
+    private fun through(explore: Boolean, from: Double? = null): Unit = inTune({ if (explore) null else chosen() }) {
         val s = song ?: return@inTune
         val p = chosen()
         // From just before the first note, not through a long silence.
         val a = max(0.0, (p.strikes.firstOrNull()?.time ?: 0.0) - 1.5)
         start(At.SONG) { Play(d, s, songId, part, p, if (explore) 0.0 else a, p.length, null, true, explore, 1.0, from ?: a, notes > 0.95f) }
-    } }
+    }
 
     private var starting: (() -> Unit)? = null
     private fun start(back: At, make: () -> Play) { starting = { leave(); play = make(); playFrom = back; at = At.PLAY; news = null; d.note = null } }
@@ -412,13 +410,13 @@ class Game(g: Gfx, private val host: Host) {
         val keys = byKeys
         d.scores.chose(songId, l, d.scores.noFail)
         fun part() = song?.let { s -> s.parts[part].let { if (l == Level.EXPERT) it else s.easier(it, l.share) } }
-        fun go() = inTune({ if (keys) null else part() }) {
-            val s = song ?: return@inTune
-            val p = part() ?: return@inTune
+        fun go() {
+            val s = song ?: return
+            val p = part() ?: return
             val a = max(0.0, (p.strikes.firstOrNull()?.time ?: 0.0) - 1.5)
             start(At.ARCADE) { Play(d, s, songId, part, p, a, p.length, null, true, false, 1.0, a, false, Arcade(p, l, d.scores.noFail), keys) }
         }
-        if (keys) go() else stringsFirst(::go)
+        if (keys) go() else inTune(::part, ::go)
     }
 
     /** Letters are being typed, for the table. */
@@ -457,7 +455,7 @@ class Game(g: Gfx, private val host: Host) {
             lit.map { Lit(it.first, it.second, (d.seconds - it.third).toFloat()) }, said, saidNotes, key.name, Tone.BUILT_IN[tone].name, free?.last?.isNotEmpty() == true, d.strings, d.settings.leftHanded)
         when (wish) {
             Jam.Wish.Back -> { free?.forget(); free = null; said = ""; saidNotes = ""; chord = null; at = At.HOME }
-            Jam.Wish.Tune -> tune(null, At.JAM, null)
+            Jam.Wish.Tune -> tune(false, null, At.JAM, null)
             Jam.Wish.Replay -> free?.asPart()?.let { p ->
                 val a = max(0.0, p.strikes.first().time - 0.2)
                 start(At.JAM) { Play(d, null, "", 0, p, a, p.length, null, false, false, 0.8, a) }
@@ -475,53 +473,34 @@ class Game(g: Gfx, private val host: Host) {
     private var tuneFrom = At.HOME
     private var tuned: (() -> Unit)? = null
 
-    private fun tune(p: Part?, back: At, then: (() -> Unit)?) { tuner = TuneUp(d, p, then != null); tuneFrom = back; tuned = then; at = At.TUNE }
-
-    // ---- every string, before the first song since the app was opened
-    private var check: StringCheck? = null
-    private var checkFrom = At.SONG
-    private var checked: (() -> Unit)? = null
-    /** Which have been checked since the app was opened: false the guitar, true the bass. Not kept. */
+    private var wanted: () -> Part? = { null }
+    /** Which have been heard in tune, string by string, since the app was opened: false the guitar, true the bass. Not kept. */
     internal val stringsChecked = HashSet<Boolean>()
 
-    /** [then] starts a song. With a guitar plugged in, its strings come first, once. */
-    private fun stringsFirst(then: () -> Unit) {
-        val bass = song?.let { it.parts[part].info.bass } ?: return
-        if (bass in stringsChecked || !host.cableReady) return then()
-        check = StringCheck(d, bass)
-        checkFrom = at
-        checked = then
-        d.note = null
-        at = At.CHECK
-    }
-
-    private fun checking() {
-        val c = check ?: return run { at = At.HOME }
-        val out = c.frame() ?: return
-        val then = checked
-        check = null
-        checked = null
-        at = checkFrom
-        if (out == StringCheck.Out.READY) { stringsChecked += c.bass; then?.invoke() }
-    }
+    private fun tune(bass: Boolean, p: Part?, back: At, then: (() -> Unit)?) { tuner = TuneUp(d, bass, p, then != null); tuneFrom = back; tuned = then; d.note = null; at = At.TUNE }
 
     /**
-     * Before the guitar is listened to: is it tuned as [part] wants it? If not, that comes first and [then] after.
-     * The song may already have been moved to fit; whether that still fits is asked again each time.
+     * Before the guitar is listened to. The first time since the app was opened, and whenever it is not tuned as
+     * [part] wants it, that comes first and [then] after. The song may already have been moved to fit; whether that
+     * still fits is asked again each time.
      */
     private fun inTune(part: () -> Part?, then: () -> Unit) {
-        val p = part()
-        if (p == null || !host.cableReady) return then()
+        if (!host.cableReady) return then()
+        val bass = song?.let { it.parts[this.part].info.bass } ?: return
         fun fits(p: Part) = Change(d.strung(p.info.bass), Strung.of(p), p.used).none
-        if (fits(p)) return then()
-        song = song?.plain
-        val plain = part() ?: return then()
-        if (fits(plain)) then() else tune(plain, at.takeIf { it != At.TUNE && it != At.PLAY } ?: At.SONG, then)
+        var p = part()
+        if (p != null && !fits(p)) { song = song?.plain; p = part() ?: return then() }
+        if (bass in stringsChecked && (p == null || fits(p))) return then()
+        wanted = part
+        tune(bass, p, at.takeIf { it != At.TUNE && it != At.PLAY } ?: At.SONG, then)
     }
 
     private fun tuning() {
-        val out = tuner?.frame() ?: return
+        val t = tuner ?: return run { at = At.HOME }
+        val out = t.frame() ?: return
+        if (t.verified) stringsChecked += t.bass
         val then = tuned
+        val again = wanted
         tuner = null
         tuned = null
         at = tuneFrom
@@ -529,7 +508,8 @@ class Game(g: Gfx, private val host: Host) {
         when (out) {
             TuneUp.Out.Back -> {}
             TuneUp.Out.Ready -> then?.invoke()
-            is TuneUp.Out.Move -> song?.let { s -> d.away("Moving the song", { s.moved(out.by) }) { song = it; if (then != null) then() else news = "The song now sounds ${Words.steps(out.by)} ${if (out.by > 0) "higher" else "lower"}, to fit your guitar." } }
+            // The moved song is asked about like any other: the strings may still have to be heard.
+            is TuneUp.Out.Move -> song?.let { s -> d.away("Moving the song", { s.moved(out.by) }) { song = it; if (then != null) inTune(again, then) else news = "The song now sounds ${Words.steps(out.by)} ${if (out.by > 0) "higher" else "lower"}, to fit your guitar." } }
         }
     }
 

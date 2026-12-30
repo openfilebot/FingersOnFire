@@ -136,18 +136,32 @@ val stringCheckTest = suite("string check") {
     fun World.pluck(s: Int, pitch: Double = Part.GUITAR[s].toDouble()) { hands += frame + 1200 to synth.render(listOf(Pluck(0.0, s, pitch, 1.5)), 1.6); run(1.0) }
     case("the first song waits for every open string, low E first, each in tune before the next") {
         val w = world(); w.press("play"); w.run(0.2)
-        same(null, w.game.play, "the song did not wait"); same(true, "low E" in w.says("check title")!!, w.says("check title")!!)
-        w.pluck(1); same(true, "low E" in w.says("check title")!!, "the A string passed for the low E"); same(true, "sounds like the A string" in w.says("tuning")!!, w.says("tuning")!!)
-        w.pluck(0, Part.GUITAR[0] - 0.3); same(true, "low E" in w.says("check title")!!, "a flat string passed"); same(true, "Tighten" in w.says("tuning")!!, w.says("tuning")!!)
-        for (s in 0..5) { same(true, "open ${Words.STRINGS[s]} string" in w.says("check title")!!, w.says("check title")!!); same(null, w.game.play); w.pluck(s) }
+        same(null, w.game.play, "the song did not wait"); same(true, "low E" in w.says("tune title")!!, w.says("tune title")!!)
+        w.pluck(1); same(true, "low E" in w.says("tune title")!!, "the A string passed for the low E"); same(true, "sounds like the A string" in w.says("tuning")!!, w.says("tuning")!!)
+        w.pluck(0, Part.GUITAR[0] - 0.3); same(true, "low E" in w.says("tune title")!!, "a flat string passed"); same(true, "Tighten" in w.says("tuning")!!, w.says("tuning")!!)
+        for (s in 0..5) { same(true, "open ${Words.STRINGS[s]} string" in w.says("tune title")!!, w.says("tune title")!!); same(null, w.game.play); w.pluck(s) }
         w.run(1.5); same(true, w.game.play != null, "the song never started: ${w.says("tuning")}")
         w.press("leave"); w.press("play"); w.run(0.2); same(true, w.game.play != null, "asked twice in one run")
-        val again = world(w.store); again.press("play"); again.run(0.2); same(null, again.game.play, "not asked after opening again"); same(true, again.has("check title"))
+        val again = world(w.store); again.press("play"); again.run(0.2); same(null, again.game.play, "not asked after opening again"); same(true, again.has("tune title"))
     }
     case("back starts nothing, arcade with a guitar asks too, and playing by keys does not") {
-        val w = world(); w.press("play"); w.run(0.2); w.pluck(0); w.press("back"); w.run(0.2); same(null, w.game.play); w.press("play"); w.run(0.2); same(true, "low E" in w.says("check title")!!, "what was half done counted")
-        w.press("back"); w.press("arcade"); w.run(0.3); w.press("start"); w.run(0.2); same(null, w.game.play); same(true, w.has("check title"))
+        val w = world(); w.press("play"); w.run(0.2); w.pluck(0); w.press("back"); w.run(0.2); same(null, w.game.play); w.press("play"); w.run(0.2); same(true, "low E" in w.says("tune title")!!, "what was half done counted")
+        w.press("back"); w.press("arcade"); w.run(0.3); w.press("start"); w.run(0.2); same(null, w.game.play); same(true, w.has("tune title"))
         w.press("back"); w.run(0.2); w.press("by keys"); w.press("start"); w.run(0.5); same(true, w.game.play != null, "keys need no strings")
+    }
+}
+
+val oneWayTest = suite("one way to tune") {
+    fun world(strung: Strung) = World(source = SampleSource(Decoder { _, _ -> error("nothing to decode") }), checked = false).apply { store.write("strung", strung.text()); run(0.1); press("song night-drive"); press("play"); run(0.2) }
+    case("a guitar left in another tuning is led to the song's, then through every string once more") {
+        val dropped = Strung.of(Words.TUNINGS.getValue("Drop D")); val w = world(dropped); same(true, "last in Drop D" in w.says("tune title")!!, w.says("tune title")!!)
+        val h = Hands(w, start = dropped.open); same(true, h.follow(), h.said.takeLast(6).toString()); w.run(0.3)
+        same(true, w.game.play != null, "the song did not start"); same(Strung.standard(false).text(), w.store.all["strung"])
+    }
+    case("moving the song leaves the tuning as it is, and the strings are still heard first") {
+        val down = Strung.of(List(6) { -2 }); val w = world(down); w.press("move"); w.run(1.0)
+        same(null, w.game.play, "started without hearing the strings"); same(false, w.has("move"))
+        same(true, Hands(w, start = down.open).follow()); w.run(0.3); same(true, w.game.play != null); same(down.text(), w.store.all["strung"])
     }
 }
 
@@ -176,16 +190,16 @@ val tunerTest = suite("tuner") {
 }
 
 /** Hands at the pegs: they pluck the string they are asked for, and turn as the screen says and no better. Tightening one string lets the others down a little. */
-class Hands(private val w: World, private val bass: Boolean = false, start: List<Int> = (if (bass) Part.BASS else Part.GUITAR).map { it * 100 }, seed: Long = 7) {
+class Hands(private val w: World, private val bass: Boolean = false, start: List<Int> = (if (bass) Part.BASS else Part.GUITAR).map { it * 100 }, seed: Long = 7, private val capo: Int = 0) {
     val at = DoubleArray(6) { start[it].toDouble() }; private val r = java.util.Random(seed); private val synth = GuitarSynth(48_000, 3); val said = ArrayList<String>(); var turns = 0
     private fun turn(s: Int, by: Double) { at[s] += by; for (k in 0..5) if (k != s) at[k] -= by * 0.03; turns++ }
-    private fun pluck(s: Int) { w.hands += w.frame + 1200 to synth.render(listOf(Pluck(0.0, s, at[s] / 100, 1.5)), 1.6); w.run(0.75) }
+    private fun pluck(s: Int) { w.hands += w.frame + 1200 to synth.render(listOf(Pluck(0.0, s, at[s] / 100 + capo, 1.5)), 1.6); w.run(0.75) }
     private fun hear() = w.says("tuning")?.also { if (said.lastOrNull() != it) said += it } ?: ""
     /** Until the screen goes away. */
     fun follow(most: Int = 120): Boolean { repeat(most) {
         if (!w.has("tuning")) return true
-        val title = w.says("tune title")!!; val asked = Words.STRINGS.indices.firstOrNull { "The ${Words.STRINGS[it]} string," in title }
-        val s = asked ?: (0 until if (bass) 4 else 6).firstOrNull { "in tune" !in w.says("string $it")!! && "not played" !in w.says("string $it")!! } ?: 0
+        val title = w.says("tune title")!!; val s = Words.STRINGS.indices.firstOrNull { "the ${Words.STRINGS[it]} string" in title || "open ${Words.STRINGS[it]} string" in title }
+        if (s == null) { w.run(1.0); return@repeat }
         pluck(s); val t = hear(); if (w.says("tune title") != title) { w.run(1.0); return@repeat }; val sign = if ("oosen" in t) -1 else if ("ighten" in t) 1 else 0
         val near = Regex("([+-]\\d+) cents").find(t)?.groupValues?.get(1)?.toInt(); val far = Regex("([\\d.]+|one) half step").find(t)?.groupValues?.get(1)?.let { if (it == "one") 1.0 else it.toDouble() }
         if (sign != 0) turn(s, sign * (near?.let { abs(it).toDouble() } ?: (far ?: 0.0) * 100) * (0.92 + 0.12 * r.nextDouble())) else w.run(1.0)
@@ -201,12 +215,12 @@ val inTuneTest = suite("in tune") {
     case("from standard to every tuning and back, by hands that do only what the screen says (gate T2)") {
         if (sampleSound == null) return@case println("        (sample song not found: skipped)")
         for (name in all.drop(1)) { val w = World(); w.source.six = true; w.source.tuning = Words.TUNINGS.getValue(name); w.toSong(); w.press("play"); w.run(0.2); val said = w.says("tune title")!!; same(true, "This part is " in said && name.lowercase() in said.substringBefore(".").lowercase() && "last in Standard" in said, said)
-            val h = Hands(w); w.press("tune now"); same(true, h.follow(), "$name was never reached: ${h.said.takeLast(6)}; strings at ${h.at.toList()}"); w.run(0.3)
+            val h = Hands(w); same(true, h.follow(), "$name was never reached: ${h.said.takeLast(6)}; strings at ${h.at.toList()}"); w.run(0.3)
             val off = h.at.indices.map { h.at[it] - (Part.GUITAR[it] + w.source.tuning!![it]) * 100 }.filterIndexed { k, _ -> k in w.game.play!!.part.used }.maxOf { abs(it) }; println("        %-15s %2d turns, %3.0f s, worst string %.1f cents off".format(name, h.turns, w.frame / 48000.0, off)); same(true, off <= 8, "$name: ${h.at.toList()}"); same(true, w.game.play != null, "the song did not start")
-            val v = World(store = w.store); v.source.six = true; v.toSong(); v.press("play"); v.run(0.2); same(true, (v.says("tune title") ?: "").substringAfter(" last ").lowercase().contains(name.lowercase()), v.says("tune title") ?: "no question"); val b = Hands(v, start = h.at.map { it.roundToInt() }); v.press("tune now"); same(true, b.follow(), "back from $name: ${b.said.takeLast(6)}; ${b.at.toList()}"); same("Standard", Strung.read(v.strung())!!.name(false)) }
+            val v = World(store = w.store); v.source.six = true; v.toSong(); v.press("play"); v.run(0.2); same(true, (v.says("tune title") ?: "").substringAfter(" last ").lowercase().contains(name.lowercase()), v.says("tune title") ?: "no question"); val b = Hands(v, start = h.at.map { it.roundToInt() }); same(true, b.follow(), "back from $name: ${b.said.takeLast(6)}; ${b.at.toList()}"); same("Standard", Strung.read(v.strung())!!.name(false)) }
     }
     world("a song in another tuning, once tuned, is played as well as in standard; played untuned, it is not (gate T3)") {
-        guitarist = SimPlayer(2, spreadMs = 12.0); source.tuning = Words.TUNINGS.getValue("Drop C"); toSong(); press("play"); run(0.2); same(false, game.play != null, "it began untuned"); press("already"); run(1.0); same(true, run(60.0) { has("result") }); println("        tuned: " + says("result")); same(true, says("result")!!.substringBefore(" percent").toInt() >= 88, says("result")!!)
+        guitarist = SimPlayer(2, spreadMs = 12.0); source.tuning = Words.TUNINGS.getValue("Drop C"); toSong(); press("play"); run(0.2); same(false, game.play != null, "it began untuned"); same(true, Hands(this).follow(), says("tuning") ?: ""); run(1.0); same(true, run(60.0) { has("result") }); println("        tuned: " + says("result")); same(true, says("result")!!.substringBefore(" percent").toInt() >= 88, says("result")!!)
         press("again"); run(0.2); same(false, has("tune title"), "asked again though nothing changed"); press("leave"); press("play"); run(0.2); same(false, has("tune title"), "asked again")
     }
     world("instead of the guitar, the song is moved: a guitar in standard then plays it, and it can be undone") {
@@ -222,10 +236,10 @@ val inTuneTest = suite("in tune") {
         guitarist = SimPlayer(2, spreadMs = 10.0, fault = { k, s -> if (k % 3 == 1) s.notes.map { it.copy(fret = max(1, it.fret + if (k % 2 == 0) 1 else -1), slideTo = -1, slideOff = -1) } else s.notes }); press("play"); told = null; run(40.0) { told = says("news")?.takeIf { "tuning" in it }; has("result") }; same(null, told, "wrong fingers taken for the tuning")
     }
     world("a capo is asked for, and asked off again") {
-        source.capo = 2; toSong(); press("play"); run(0.2); println("        ${says("tune title")} | ${says("tune now")}"); same(true, "capo on fret 2" in says("tune title")!!); press("tune now"); run(0.3); same(true, game.play != null); press("leave"); press("back"); press("song night-drive"); press("play"); run(0.2); same(true, "Take the capo off" in says("tune title")!!, says("tune title")!!)
+        source.capo = 2; toSong(); press("play"); run(0.2); println("        ${says("tune title")}"); same(true, "capo on fret 2" in says("tune title")!!); same(true, Hands(this, capo = 2).follow(), says("tuning") ?: ""); run(0.3); same(true, game.play != null); press("leave"); press("back"); press("song night-drive"); press("play"); run(0.2); same(true, "Take the capo off" in says("tune title")!!, says("tune title")!!)
     }
     world("another string by mistake is named, and what is not played is not asked for") {
-        source.six = true; source.tuning = Words.TUNINGS.getValue("Drop D"); toSong(); press("play"); run(0.2); press("tune now"); run(0.2); val h = Hands(this); val synth = GuitarSynth(48_000, 3); hands += frame + 1200 to synth.render(listOf(Pluck(0.0, 1, 45.0, 1.5)), 1.6); run(0.8); println("        " + says("tuning")); same(true, "sounds like the A string" in says("tuning")!!); press("hear"); run(0.3); press("skip string"); run(0.2); same(true, "once more" in says("tune title")!!); press("finish"); run(0.2); same(true, game.play != null); h.turns
+        source.six = true; source.tuning = Words.TUNINGS.getValue("Drop D"); toSong(); press("play"); run(0.2); val synth = GuitarSynth(48_000, 3); hands += frame + 1200 to synth.render(listOf(Pluck(0.0, 1, 45.0, 1.5)), 1.6); run(0.8); println("        " + says("tuning")); same(true, "sounds like the A string" in says("tuning")!!); press("hear"); run(0.3); same(true, Hands(this).follow(), says("tuning") ?: ""); run(0.3); same(true, game.play != null)
         val c = Change(Strung.standard(false), Strung.of(Words.TUNINGS.getValue("Drop D")), listOf(2, 3, 4)); same(true, c.none, "the low string is not played"); same(null, Change(Strung.standard(false), Strung.of(Words.TUNINGS.getValue("Drop D")), (0..5).toList()).song); same(100, Change(Strung.standard(false), Strung.of(List(6) { -1 }), (0..5).toList()).song)
     }
     world("without the cable nothing is asked; the tuner on its own reaches any tuning and is remembered") {
@@ -358,7 +372,7 @@ val gameTest = suite("game") {
 
 /** pegs <tuning>: what the tuner says while a guitar is brought into a tuning. */
 fun pegsTool(a: List<String>) {
-    val name = a[0].replace('_', ' '); val w = World(); w.source.six = true; if (a.size > 1) w.store.write("strung", Strung.of(Words.TUNINGS.getValue(a[1].replace('_', ' '))).text()); w.source.tuning = Words.TUNINGS.getValue(name); w.run(0.1); w.press("song song"); w.press("play"); w.run(0.2); w.press("tune now"); val h = Hands(w, start = Strung.read(w.store.all["strung"])?.open ?: Part.GUITAR.map { it * 100 })
+    val name = a[0].replace('_', ' '); val w = World(); w.source.six = true; if (a.size > 1) w.store.write("strung", Strung.of(Words.TUNINGS.getValue(a[1].replace('_', ' '))).text()); w.source.tuning = Words.TUNINGS.getValue(name); w.run(0.1); w.press("song song"); w.press("play"); w.run(0.2); val h = Hands(w, start = Strung.read(w.store.all["strung"])?.open ?: Part.GUITAR.map { it * 100 })
     repeat(60) { if (w.has("tuning")) { val n = h.said.size; h.follow(1); w.run(0.05); println("%5.1f s  %s | %s | %s | %s | ${w.says("tuning")} | ${(0..5).map { k -> w.says("string $k") }}".format(w.frame / 48000.0, w.says("tune title")?.take(40), h.said.drop(n), (0..5).map { if ("in tune" in (w.says("string $it") ?: "")) 'x' else '.' }.joinToString(""), h.at.map { it.roundToInt() })) } }
 }
 

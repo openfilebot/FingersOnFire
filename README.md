@@ -12,8 +12,9 @@ your edge. Plug in a Real Tone Cable and play.
   right, and brings a piece back when you are about to forget it.
 - **Exploration** takes a song apart: every note explained, other places to play a phrase, the chord of the
   moment and what fits over it. Or play freely and see what you are playing.
-- **In tune**: a song in another tuning is noticed before it starts. The game leads you there string by string, or
-  moves the song to fit your guitar.
+- **In tune**: before the first song after opening the app, every open string is played in turn, low first, and the
+    next comes only when this one is in tune. The same screen leads you to any other tuning or capo a song wants, or
+    the song can be moved to fit your guitar.
 - **Yours**: songs, stages, characters, guitars and note shapes come from what your account owns. Any glTF 2.0
   model can be one. Nothing is loaded from the device.
 - **Without a connection**: what you have opened is kept and plays again offline. All published content is fetched and
