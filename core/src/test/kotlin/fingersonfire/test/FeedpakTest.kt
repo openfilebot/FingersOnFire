@@ -4,7 +4,7 @@ import fingersonfire.chart.*
 
 private const val MANIFEST = """
 feedpak_version: 1.14.0
-title: 1979
+title: 1234
 artist: Nobody
 duration: 20
 arrangements:
@@ -58,7 +58,7 @@ private fun pack(manifest: String = MANIFEST, lead: String = LEAD, vararg more: 
 val feedpakTest = suite("feedpak") {
     case("manifest: names, ids, and parts that cannot be played say why") {
         val p = Feedpak.open(pack())
-        same("1979", p.title)
+        same("1234", p.title)
         same(listOf("lead", "lead2", "seven"), p.parts.map { it.id })
         same("This part is for 7 strings. The highway has six.", p.parts[2].problem)
         fails<FormatException> { p.load(p.parts[2]) }
@@ -115,7 +115,7 @@ val feedpakTest = suite("feedpak") {
         same(listOf("Hello you", "next", "far"), Feedpak.open(pack()).lyrics().map { l -> l.joinToString("") { it.text }.trim() })
     }
     case("one top folder is fine; unsafe paths, no manifest and newer versions are refused") {
-        same("1979", Feedpak.open(pack(top = "song/")).title)
+        same("1234", Feedpak.open(pack(top = "song/")).title)
         fails<FormatException> { Feedpak.open(zipOf("x" to ByteArray(1))) }
         fails<FormatException> { Feedpak.open(pack(MANIFEST.replace("1.14.0", "2.0.0"))) }
         for (bad in listOf("../a.json", "/a.json", "a//b", "c:x", "a\\\\b")) {

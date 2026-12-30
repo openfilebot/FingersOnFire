@@ -79,6 +79,6 @@ val arcadeGameTest = suite("arcade game") {
         same(true, run(60.0) { has("result") }, "no result"); run(1.0); println("        " + says("result")); if (has("follow")) { println("        " + says("follow")); press("follow"); run(1.0); same(null, game.play!!.standing); same(true, has("wait"), "practice"); press("leave") } else press("leave"); run(0.2); same(true, has("start"))
     }
     world("a song in another tuning is tuned first, and only for a guitar") {
-        source.six = true; source.tuning = fingersonfire.explore.Words.TUNINGS.getValue("Drop D"); enter(); println("        " + says("song")); same(true, "Drop D" in says("song")!!); press("level Expert"); press("start"); run(0.3); same(true, has("tune now")); press("back"); run(0.2); same(true, has("start"), "back to the lobby"); press("by keys"); press("start"); run(0.5); same(true, game.play != null)
+        source.six = true; source.tuning = fingersonfire.explore.Words.TUNINGS.getValue("Drop D"); enter(); println("        " + says("song")); same(true, "Drop D" in says("song")!!); press("level Expert"); press("start"); run(0.3); same(null, game.play); same(true, has("tune title")); press("back"); run(0.2); same(true, has("start"), "back to the lobby"); press("by keys"); press("start"); run(0.5); same(true, game.play != null)
     }
 }

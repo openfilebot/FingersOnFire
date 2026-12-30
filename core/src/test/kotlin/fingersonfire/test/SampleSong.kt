@@ -52,7 +52,13 @@ object SampleSong {
     private fun list(items: List<String>) = items.joinToString(",", "[", "]")
     private fun notes(events: List<Event>) = list(events.filter { it.chord < 0 }.flatMap { e -> e.notes.map { (s, f) -> """{"t":${e.at},"s":$s,"f":$f}""" } })
     private fun chords(events: List<Event>) = list(events.filter { it.chord >= 0 }.map { e -> """{"t":${e.at},"id":${e.chord},"notes":${list(e.notes.map { (s, f) -> """{"s":$s,"f":$f}""" })}}""" })
-    private fun body(events: List<Event>, from: Double) = """"notes":${notes(events)},"chords":${chords(events)},"anchors":[{"time":$from,"fret":${if (events.any { it.notes.any { n -> n.second < 3 } }) 1 else 5},"width":5}]"""
+    /** Where the hand lies for these: from the lowest fretted note, wide enough for the highest. */
+    private fun anchor(time: Double, events: List<Event>): String {
+        val frets = events.flatMap { e -> e.notes.map { it.second } }.filter { it > 0 }
+        val low = frets.minOrNull() ?: 1
+        return """{"time":$time,"fret":$low,"width":${maxOf(4, (frets.maxOrNull() ?: low) - low + 1)}}"""
+    }
+    private fun body(events: List<Event>, from: Double) = """"notes":${notes(events)},"chords":${chords(events)},"anchors":[${anchor(from, events)}]"""
 
     private fun chart(spans: List<Span>): String {
         val all = spans.flatMap { it.events }
@@ -61,7 +67,7 @@ object SampleSong {
             val levels = listOf(s.events.filter { (it.at - s.from) % 2.0 == 0.0 }, s.events.filter { (it.at - s.from) % BEAT == 0.0 }, s.events)
             """{"start_time":${s.from},"end_time":${s.to},"max_difficulty":2,"levels":${list(levels.mapIndexed { d, e -> """{"difficulty":$d,${body(e, s.from)}}""" })}}"""
         })
-        val anchors = list(spans.map { s -> """{"time":${s.from},"fret":${if (s.events.any { it.notes.any { n -> n.second < 3 } }) 1 else 5},"width":5}""" })
+        val anchors = list(spans.map { anchor(it.from, it.events) })
         return """{"templates":$templates,"notes":${notes(all)},"chords":${chords(all)},"anchors":$anchors,"phrases":$phrases}"""
     }
 

@@ -56,8 +56,8 @@ val containersTest = suite("containers") {
     case("YAML as song tools write it") {
         val v = yaml("""
             # a song
-            title: '007: It''s "On"'   # not a comment inside
-            number: 007
+            title: '042: It''s "On"'   # not a comment inside
+            number: 042
             empty:
             arrangements:
             - id: lead
@@ -80,7 +80,7 @@ val containersTest = suite("containers") {
             quote: "a\
               \ b\u00e9"
         """).obj()
-        same("007: It's \"On\"", v["title"].text()); same("007", v["number"].text()); same(7, v["number"].int())
+        same("042: It's \"On\"", v["title"].text()); same("042", v["number"].text()); same(42, v["number"].int())
         same(null, v["empty"])
         val parts = v["arrangements"].objects()
         same(listOf("lead", "bass"), parts.map { it["id"].text() }); same(-2, parts[0]["tuning"].list()[1].int())
