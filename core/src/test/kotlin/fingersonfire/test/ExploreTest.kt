@@ -33,7 +33,7 @@ val exploreTest = suite("explore") {
         same(Fit.CHORD, h.fit(52, 0.5)); same(Fit.SCALE, h.fit(52, 2.5)); same(Fit.ROOT, h.fit(43, 2.5)); same(Fit.TENSION, h.fit(49, 0.5)); same(2.0 to "G", h.nextChord(0.5)!!.let { it.first to it.second.name })
     }
     case("the sample song: a key, a chord for every bar") {
-        val s = Feedpak.open(sample ?: return@case println("        (sample song not found: skipped)")); val h = Harmony(s.parts.map { s.load(it) })
+        val s = Feedpak.open(SampleSong.bytes); val h = Harmony(s.parts.map { s.load(it) })
         println("        key ${h.key!!.name}; chords from bar 1: " + (0..15).map { h.chordAt(11.7 + it * 1.64)?.name ?: "-" }.joinToString(" "))
     }
     case("a phrase finds a hand position without needless moves, and other places for it") {

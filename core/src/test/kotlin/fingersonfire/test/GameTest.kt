@@ -28,7 +28,7 @@ val toneTest = suite("tone") {
         same(true, jump(192 * 115, 192 * 160) < 1.6f * jump(10_000, 20_000), "jump ${jump(192 * 115, 192 * 160)} against ${jump(10_000, 20_000)}; at ${(192 * 115 until 192 * 160).maxByOrNull { abs(all[it] - all[it - 1]) }!! - 192 * 120} samples after the change: " + (192 * 115 until 192 * 160).maxByOrNull { abs(all[it] - all[it - 1]) }!!.let { m -> (m - 4..m + 4).map { "%.3f".format(all[it]) } })
     }
     case("the sample's rigs become sounds, by name") {
-        val z = fingersonfire.chart.Zip.open(sample ?: return@case println("        (sample song not found: skipped)")); val t = Tone.fromRigs(Json.parse(z.read("rigs.json"))); println("        " + t.values.joinToString { "%s: drive %.2f%s".format(it.name, it.drive, if (it.forBass) ", bass" else "") }); same(true, t.isNotEmpty() && t.values.any { it.forBass })
+        val z = fingersonfire.chart.Zip.open(SampleSong.bytes); val t = Tone.fromRigs(Json.parse(z.read("rigs.json"))); println("        " + t.values.joinToString { "%s: drive %.2f%s".format(it.name, it.drive, if (it.forBass) ", bass" else "") }); same(true, t.isNotEmpty() && t.values.any { it.forBass })
     }
 }
 

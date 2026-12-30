@@ -1,7 +1,6 @@
 package fingersonfire.test
 
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.Random
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -10,9 +9,6 @@ import fingersonfire.chart.*
 fun zipOf(vararg files: Pair<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { o ->
     ZipOutputStream(o).use { z -> for ((n, b) in files) { z.putNextEntry(ZipEntry(n)); z.write(b); z.closeEntry() } }
 }.toByteArray()
-
-/** The sample song stays in its own folder; it is never copied into this repository. */
-val sample: ByteArray? = File("../sampletrack.feedpak").takeIf { it.isFile }?.readBytes()
 
 private fun json(s: String, comments: Boolean = false) = Json.parse(s.toByteArray(), comments)
 private fun yaml(s: String) = Yaml.parse(s.trimIndent().toByteArray())
@@ -115,20 +111,6 @@ val containersTest = suite("containers") {
         fuzz("YAML", "title: \"a b\"\nlist:\n- id: x\n  t: [0, {a: 1}]\n- 'y'\ntext: |\n  one\n  two\nfold: >\n  a\n".toByteArray(), 30_000) { Yaml.parse(it) }
         fuzz("zip", zipOf("manifest.yaml" to "title: x\n".toByteArray(), "a/b" to ByteArray(300) { it.toByte() }), 30_000) { b ->
             Zip.open(b).let { z -> z.names.forEach { z.read(it) } }
-        }
-    }
-    case("the sample song opens") {
-        val z = Zip.open(sample ?: return@case println("        (sample song not found: skipped)"))
-        val m = Yaml.parse(z.read("manifest.yaml")).obj()
-        same("South Park Theme", m["title"].text()); near(38.127, m["duration"].num(), 1e-9)
-        for (p in m["arrangements"].objects()) {
-            val chart = Json.parse(z.read(p["file"].text())).obj()
-            val singles = chart["notes"].list().size
-            val chords = chart["chords"].objects()
-            if (p["type"].text() != "vocals") {
-                same(p["event_count"].int(), singles + chords.size, "${p["id"].text()} events")
-                same(p["note_count"].int(), singles + chords.sumOf { it["notes"].list().size }, "${p["id"].text()} notes")
-            }
         }
     }
 }

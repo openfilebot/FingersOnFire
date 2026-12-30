@@ -3,18 +3,18 @@ package fingersonfire.game
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
-import fingersonfire.chart.Part
 import fingersonfire.chart.fill
 import fingersonfire.explore.Strung
-import fingersonfire.explore.Words
 import fingersonfire.listen.DelayTest
-import fingersonfire.listen.Tuner
 import fingersonfire.listen.openedTooSlow
 import fingersonfire.listen.setLevel
 import fingersonfire.ui.CableSetup
 
-/** Setting up the cable: silence, level, strings, delay. Each step is answered by playing, not by reading. */
-internal class Setup(private val d: Desk) {
+/**
+ * Setting up the cable: silence, level, strings, delay. Each step is answered by playing, not by reading.
+ * The strings are done on the same screen as before a song; [checked] is told when all have been heard in tune.
+ */
+internal class Setup(private val d: Desk, private val checked: () -> Unit) {
     private val rate = d.rate
     private var step = 0
     private var frames = 0
@@ -23,9 +23,7 @@ internal class Setup(private val d: Desk) {
     private var answer: String? = null
     private var good = false
     private var ready = false
-    private val opens = Part.GUITAR
-    private var tuner = Tuner(rate, opens.map { it.toDouble() })
-    private val off = arrayOfNulls<Double>(6)
+    private var strings: TuneUp? = null
     private var test: DelayTest? = null
     private var testFrom = 0L
     private var clicksAt = 0L
@@ -34,10 +32,10 @@ internal class Setup(private val d: Desk) {
     init { begin() }
 
     private fun begin() {
-        frames = 0; answer = null; good = false; ready = false; tape = null; test = null
+        frames = 0; answer = null; good = false; ready = false; tape = null; test = null; strings = null
         if (step == 0) quiet.clear()
         if (step == 1) loud.clear()
-        if (step == 2) { off.fill(null); tuner = Tuner(rate, opens.map { it.toDouble() }) }
+        if (step == 2) strings = TuneUp(d, false, null, true, "Cable setup, step 3 of 4", Strung.standard(false))
     }
 
     fun input(x: FloatArray, n: Int) {
@@ -52,7 +50,7 @@ internal class Setup(private val d: Desk) {
                 if (loud.isNotEmpty() || (0 until n).any { abs(x[it]) > 0.02f }) { frames += n; loud += x.copyOf(n) }
                 if (frames >= STRUM * rate) levels()
             }
-            2 -> { tuner.input(x, n); tuner.now?.let { t -> if (abs(t.cents) < 80) off[t.string] = t.cents }; strings() }
+            2 -> strings?.input(x, n)
             3 -> tape?.let { t -> t += x.copyOf(n); measure(t) }
         }
     }
@@ -68,19 +66,6 @@ internal class Setup(private val d: Desk) {
         d.threshold(v.threshold)
         good = v.advice == null
         answer = v.advice ?: "Good and strong. Loudest at ${v.loudDb.roundToInt()} dB, noise at ${v.noiseDb.roundToInt()} dB."
-    }
-
-    private fun strings() {
-        val heard = off.count { it != null }
-        val wrong = off.indices.filter { off[it].let { c -> c != null && abs(c) > 8 } }
-        good = heard == 6 && wrong.isEmpty()
-        ready = true
-        answer = when {
-            heard == 0 -> null
-            wrong.isNotEmpty() -> wrong.joinToString(". ", postfix = ".") { "The ${Words.STRINGS[it]} string is ${abs(off[it]!!).roundToInt()} cents too ${if (off[it]!! < 0) "low" else "high"}" }
-            heard == 6 -> "All six strings are heard, and in tune.".also { d.strung(false, Strung.standard(false)) }
-            else -> "Heard: ${off.indices.filter { off[it] != null }.joinToString { Words.STRINGS[it] }}."
-        }
     }
 
     private fun startTest() {
@@ -116,10 +101,10 @@ internal class Setup(private val d: Desk) {
 
     /** True when it is over. */
     fun frame(): Boolean {
+        strings?.let { return tune(it) }
         val s = when (step) {
             0 -> CableSetup.Step("Hands off the strings", "Lay your hand flat on the strings so that nothing sounds. Two seconds are enough.", (frames / (rate * SILENT)).toFloat(), d.level, answer, good, ready)
             1 -> CableSetup.Step("Now strum hard", "All strings, as hard as you ever play, again and again. Turn the guitar's volume all the way up first.", (frames / (rate * STRUM)).toFloat(), d.level, answer, good, ready, if (ready && !good) "Try again" else "Next")
-            2 -> CableSetup.Step("One string at a time", "Play each open string and let it ring, from the lowest to the highest. This is standard tuning; a song in another one tells you.", off.count { it != null } / 6f, d.level, answer, good, ready)
             else -> CableSetup.Step("Measure the delay", "Hold the guitar's pickups against the laptop's speaker, or against a headphone. You will hear 16 clicks.", if (test == null) 0f else frames.toFloat() / testLong, d.level, answer, good, tape == null, if (test == null) "Start" else if (good) "Finish" else "Try again")
         }
         when (CableSetup().draw(d.ui, step, 4, s)) {
@@ -132,6 +117,18 @@ internal class Setup(private val d: Desk) {
                 else -> { step++; begin() }
             }
             null -> {}
+        }
+        return false
+    }
+
+    /** The step the tuning screen draws. True when the setup is left. */
+    private fun tune(t: TuneUp): Boolean {
+        val out = t.frame()
+        if (t.verified) checked()
+        when (out) {
+            null -> {}
+            TuneUp.Out.Back -> return true
+            else -> { step++; begin() }
         }
         return false
     }

@@ -28,10 +28,13 @@ import fingersonfire.ui.TuneScreen
  * [part] is what is about to be played, or null to keep the tuning the guitar is in. With [starts], something is
  * waiting to be played as soon as the guitar is ready. With neither, this is the tuner on its own, where any tuning
  * may be chosen.
+ *
+ * As a step of the cable setup it is named by [step], may be skipped, and is brought to [wanted].
  */
-internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: Part?, private val starts: Boolean) {
+internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: Part?, private val starts: Boolean, private val step: String? = null, wanted: Strung? = null) {
     sealed interface Out {
         object Back : Out
+        object Skip : Out
         /** Every string has been heard in tune. */
         object Ready : Out
         /** The song should be moved by so much instead. */
@@ -42,7 +45,7 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
     private val used = part?.used ?: (0..5).toSet()
     private val count = if (bass) max(4, (part?.used?.maxOrNull() ?: 0) + 1) else 6
     private var is_ = d.strung(bass)
-    private var to = part?.let { Strung.of(it) } ?: if (free) is_.copy(capo = 0) else is_
+    private var to = wanted ?: part?.let { Strung.of(it) } ?: if (free) is_.copy(capo = 0) else is_
     /** Every string is gone through, so what changes counts all of them; moving the song only those it plays. */
     private var change = Change(is_, to, (0 until count).toList())
     private var movable = Change(is_, to, used).song
@@ -129,6 +132,7 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
         val what = if (bass) "bass" else "guitar"
         val words = ArrayList<String>()
         if (part != null) words += "This part is ${to.said(bass)}."
+        if (step != null) words += "This is standard tuning."
         if (!change.none) words += "Your $what was last ${change.from.said(bass)}."
         if (change.capo) words += if (to.capo == 0) "Take the capo off." else "Put a capo on fret ${to.capo}."
         if (change.up > 200) words += "That is higher than most strings stand. They may break." else if (change.up >= 150) words += "Go up slowly: tight strings can break."
@@ -142,7 +146,7 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
         val wrong = if (current < 0) null else t?.let(::other)
         val string = if (current < 0) "" else Words.STRINGS[current]
         val title = when {
-            current < 0 -> if (starts) "Ready to play" else "In tune"
+            current < 0 -> if (starts && step == null) "Ready to play" else "In tune"
             name(to.open[current]) == name(Strung.standard(bass).open[current]) -> "Play the open $string string"
             else -> "Tune the $string string to ${name(sounds(to, current))}"
         }
@@ -160,7 +164,7 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
         return TuneScreen.View(
             title, lead(), List(count) { name(sounds(to, it)) }, List(count) { Words.STRINGS[it] }, current, done.toList(),
             say.first, say.second, if (current < 0 || wrong != null) null else t?.cents, move,
-            if (free) Words.TUNINGS.keys.toList() else null, Words.TUNINGS.entries.firstOrNull { Strung.of(it.value).open == to.open }?.key ?: "",
+            if (free) Words.TUNINGS.keys.toList() else null, Words.TUNINGS.entries.firstOrNull { Strung.of(it.value).open == to.open }?.key ?: "", step,
         )
     }
 
@@ -168,6 +172,7 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
         if (current >= 0) listen()
         when (val wish = TuneScreen().draw(d.ui, view(), d.strings, d.neck == Screen.Neck.FRETS_LOW_BELOW, d.settings.leftHanded)) {
             TuneScreen.Wish.Back -> return Out.Back
+            TuneScreen.Wish.Skip -> return Out.Skip
             TuneScreen.Wish.Move -> return Out.Move(movable ?: 0)
             TuneScreen.Wish.Hear -> hear()
             is TuneScreen.Wish.To -> restart(Strung.of(Words.TUNINGS.getValue(wish.name)))

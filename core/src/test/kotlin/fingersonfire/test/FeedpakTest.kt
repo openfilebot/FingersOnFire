@@ -131,16 +131,16 @@ val feedpakTest = suite("feedpak") {
         }
     }
     case("the sample song: every note, nothing out of order, levels agree with the full chart") {
-        val p = Feedpak.open(sample ?: return@case println("        (sample song not found: skipped)"))
+        val p = Feedpak.open(SampleSong.bytes)
         same(listOf("bass", "lead", "rhythm"), p.parts.map { it.id })
-        for ((id, notes) in listOf("lead" to 204, "rhythm" to 204, "bass" to 89)) {
+        for ((id, notes) in SampleSong.noteCounts) {
             val part = p.load(p.parts.first { it.id == id })
             same(notes, part.noteCount, "$id notes")
             same(true, part.strikes.zipWithNext().all { (a, b) -> a.time < b.time }, "$id in order")
             same(part.strikes, p.load(part.info, 0.999).strikes, "$id hardest level")
-            same(69, part.beats.size); same(9, part.sections.size)
+            same(76, part.beats.size); same(5, part.sections.size)
         }
-        same(true, p.lyrics().first().joinToString("") { it.text }.startsWith("I'm goin' down to South Park"))
-        same(true, p.cover()!!.size == 71805)
+        same(true, p.lyrics().first().joinToString("") { it.text }.startsWith(SampleSong.FIRST_LINE))
+        same(true, p.cover().contentEquals(SampleSong.cover))
     }
 }

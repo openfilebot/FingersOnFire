@@ -81,6 +81,7 @@ class MainActivity : Activity(), Host {
     private val guitar by lazy { Guitar(this, audio, rate, input) { b, n -> game?.heard(b, n) ?: -1L } }
     override val cable get() = if (refused && !guitar.allowed) "The microphone is off for this game. Press here to allow it" else guitar.status
     override val cableReady get() = guitar.ready
+    override val cableThere get() = guitar.plugged && !(refused && !guitar.allowed)
     override val canHear get() = guitar.there
     private var listening = false
     private var refused = false

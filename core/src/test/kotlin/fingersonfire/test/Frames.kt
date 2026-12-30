@@ -10,7 +10,7 @@ val PICTURES = Pictures { b -> javax.imageio.ImageIO.read(b.inputStream())?.let 
 
 /** frame <part> <seconds> <width> <height> <page.html> [look] [good|mixed|none] [character.glb] [guitar.glb] [stage.glb] [note.glb] [plate.glb]: one frame of the sample song as a web page. */
 fun frameTool(a: List<String>) {
-    val song = Feedpak.open(sample!!); val part = song.load(song.parts.first { it.id == a[0] }); val now = a[1].toDouble(); val w = a[2].toInt(); val h = a[3].toInt()
+    val song = Feedpak.open(SampleSong.bytes); val part = song.load(song.parts.first { it.id == a[0] }); val now = a[1].toDouble(); val w = a[2].toInt(); val h = a[3].toInt()
     val look = Look.STORM; val own = when (a.getOrNull(5)) { "forge" -> Gltf.load(Stages.forge()); "orbit" -> Gltf.load(Stages.orbit()); else -> null }
     val show = Show(part.strikes.size); val how = a.getOrNull(6) ?: "good"
     if (how != "none") part.strikes.forEachIndexed { k, s -> if (s.time <= now) { show.grades[k] = if (how == "mixed" && k % 6 in 3..4) Grade.MISSED else if (k % 4 == 1) Grade.GREAT else Grade.BLAZING; show.at[k] = s.time; if (show.grades[k]!!.points > 0) { show.streak++; show.score += 100L * show.times } else show.streak = 0 } }

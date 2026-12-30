@@ -34,8 +34,10 @@ class Guitar(private val context: Context, private val audio: AudioManager, priv
     /** The input in the player's words. */
     @Volatile var status = "Plug in the Real Tone Cable"
         private set
-    @Volatile var ready = false
+    /** The Real Tone Cable is in, whether or not it may be listened to yet. */
+    @Volatile var plugged = false
         private set
+    val ready get() = plugged && allowed
 
     val allowed get() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -47,22 +49,23 @@ class Guitar(private val context: Context, private val audio: AudioManager, priv
         override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) = look()
     }
 
-    init { audio.registerAudioDeviceCallback(changes, Handler(Looper.getMainLooper())) }
-
     fun close() { audio.unregisterAudioDeviceCallback(changes); listen(false) }
 
     fun listen(on: Boolean) {
         wanted = on
-        if (!on) { thread?.join(1000); thread = null; return }
         look()
+        if (!on) { thread?.join(1000); thread = null; return }
         if (allowed && thread == null) thread = Thread(::run, "guitar").also { it.start() }
     }
 
-    /** What is plugged in now. A cable that comes or goes while playing is followed. */
     private var using = 0
+    // Looked at straight away: the first question about the cable must not be answered before anyone has looked.
+    init { audio.registerAudioDeviceCallback(changes, Handler(Looper.getMainLooper())); look() }
+
+    /** What is plugged in now. A cable that comes or goes while playing is followed. */
     private fun look() {
         val (device, cable) = find()
-        ready = cable && allowed
+        plugged = cable
         status = when {
             !allowed -> if (cable) "The cable is there. Allow the microphone, so that the game can hear it" else "Allow the microphone, so that the game can hear your guitar"
             cable -> "Real Tone Cable ready"
@@ -99,7 +102,7 @@ class Guitar(private val context: Context, private val audio: AudioManager, priv
     private fun run() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         while (wanted) {
-            try { record() } catch (e: RuntimeException) { Log.w("FingersOnFire", "the input failed", e); status = "The guitar's input could not be opened. Is another app using it?"; ready = false }
+            try { record() } catch (e: RuntimeException) { Log.w("FingersOnFire", "the input failed", e); status = "The guitar's input could not be opened. Is another app using it?"; plugged = false }
             if (wanted && !again) Thread.sleep(500)
         }
     }

@@ -22,9 +22,9 @@ object AwtWriter : Writer {
     }
 }
 
-private val SONGS = listOf(SongCard("a", "South Park Theme", "Primus", 38.1, null, learned = 0.45f), SongCard("b", "Night Drive", "FingersOnFire", 164.0, null, sample = true), SongCard("c", "Glass Horizon", "The Quiet Engines", 241.0, null, learned = 0.9f), SongCard("d", "Ein ziemlich langer Titel, der nicht passt", "Straßenmusik", 199.0, null),
+private val SONGS = listOf(SongCard("a", SampleSong.TITLE, SampleSong.ARTIST, SampleSong.LENGTH, null, learned = 0.45f), SongCard("b", "Night Drive", "FingersOnFire", 164.0, null, sample = true), SongCard("c", "Glass Horizon", "The Quiet Engines", 241.0, null, learned = 0.9f), SongCard("d", "Ein ziemlich langer Titel, der nicht passt", "Straßenmusik", 199.0, null),
     SongCard("e", "Members Only", "0x22…2222", 210.0, "Not in your account"), SongCard("f", "夜の弦", "月光", 187.0, null, learned = 0.2f), SongCard("g", "Copper Wire", "Low Tide", 305.0, "Could not be checked"))
-private val TODAY = listOf(Task("warm", "Warm up with Part A of South Park Theme", "You had this at full speed on Friday. One clean pass is enough.", 2), Task("due", "Part C comes back today", "", 4), Task("weak", "The slide into bar 9", "", 6), Task("all", "The whole song", "", 3))
+private val TODAY = listOf(Task("warm", "Warm up with Part A of ${SampleSong.TITLE}", "You had this at full speed on Friday. One clean pass is enough.", 2), Task("due", "Part C comes back today", "", 4), Task("weak", "The slide into bar 9", "", 6), Task("all", "The whole song", "", 3))
 
 private val LOBBY = Lobby(List(9) { SongCard("s$it", "Song $it", "Me", 100.0, null) }, "s4", "A song with a rather long name, live", "Somebody", listOf("lead" to "Lead", "rhythm" to "Rhythm", "bass" to "Bass", "combo" to "Combo"), "lead",
     listOf("Easy", "Medium", "Hard", "Expert").map { Lobby.Choice(it, "123 notes and chords", 3, 41_200) }, 3, List(5) { fingersonfire.rules.Entry("ABC", 127_970L - it, 6 - it, 90) }, false, false, "Drop D", { 3 }, "A note.", true, 1.0)
@@ -73,7 +73,7 @@ val uiTest = suite("ui") {
 
 /** screen <home|song> <width> <height> <page.html> [text size]: one screen as a web page. */
 fun screenTool(a: List<String>) {
-    val w = a[1].toInt(); val h = a[2].toInt(); val g = Recorder(w, h); val song = Feedpak.open(sample!!); val art = PICTURES.read(song.cover()!!)!!; val u = Ui(g, AwtWriter); val cover = g.texture(art.width, art.height, art.rgba); val size = a.getOrNull(4)?.toFloat() ?: 1f
+    val w = a[1].toInt(); val h = a[2].toInt(); val g = Recorder(w, h); val song = Feedpak.open(SampleSong.bytes); val art = PICTURES.read(song.cover()!!)!!; val u = Ui(g, AwtWriter); val cover = g.texture(art.width, art.height, art.rgba); val size = a.getOrNull(4)?.toFloat() ?: 1f
     if (a[0] != "practice" && a[0] != "exploring") g.begin(0, w, h, floatArrayOf(0f, 0f, 0f, 1f)) // the highway begins the frame itself
     u.begin(w, h, size)
     when (a[0]) {

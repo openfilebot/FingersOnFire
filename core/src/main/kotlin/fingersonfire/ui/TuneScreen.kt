@@ -5,21 +5,23 @@ import kotlin.math.max
 import kotlin.math.min
 import fingersonfire.chart.fill
 
-/** The one screen for getting in tune, whatever the tuning: the neck with its open strings, the one to play now lit, and how far it is from its note. */
+/** The one screen for getting in tune, whatever the tuning and wherever it is asked for: the neck with its open strings, the one to play now lit, and how far it is from its note. */
 class TuneScreen {
     sealed interface Wish {
-        object Back : Wish; object Hear : Wish; object Move : Wish
+        object Back : Wish; object Hear : Wish; object Move : Wish; object Skip : Wish
         class To(val name: kotlin.String) : Wish
     }
 
     /**
      * [now] is the string asked for, or -1 when all are [done]. [mood]: 0 waiting, 1 not there yet, 2 right.
      * [move] says what moving the song would mean, or is null when it cannot be.
+     * [step] names the screen when it is one step of several, which may then be skipped.
      */
     class View(
         val title: kotlin.String, val lead: kotlin.String, val notes: List<kotlin.String>, val names: List<kotlin.String>, val now: Int, val done: List<Boolean>,
         val say: kotlin.String, val mood: Int, val cents: Double?, val move: kotlin.String? = null,
         val tunings: List<kotlin.String>? = null, val tuning: kotlin.String = "",
+        val step: kotlin.String? = null,
     )
 
     fun draw(ui: Ui, v: View, colours: Array<FloatArray>, lowBelow: Boolean = false, leftHanded: Boolean = false): Wish? = ui.within(840f, 725f) { whole(ui, v, colours, lowBelow, leftHanded) }
@@ -29,7 +31,8 @@ class TuneScreen {
         backdrop(ui)
         var wish: Wish? = if (ui.back) Wish.Back else null
         if (ui.button("back", "Back", Box(36 * u, 26 * u, 90 * u, 42 * u), Ui.Look.QUIET, size = 16f)) wish = Wish.Back
-        ui.heading("In tune", 150 * u, 36 * u, 26f)
+        ui.heading(v.step ?: "In tune", 150 * u, 36 * u, 26f)
+        if (v.step != null && ui.button("skip", "Skip", Box(ui.width - 126 * u, 26 * u, 90 * u, 42 * u), Ui.Look.QUIET, size = 16f)) wish = Wish.Skip
         val mid = ui.width / 2
         val wide = min(ui.width - 72 * u, 1000 * u)
         ui.text(v.title, mid, 82 * u, 38f, Colours.WHITE, align = 0.5f, bold = true, most = wide)
@@ -103,7 +106,7 @@ class TuneScreen {
 }
 
 /** Near the note a needle; far from it, how much of the way is left. */
-internal fun gauge(ui: Ui, g: Box, cents: Double?, colour: FloatArray) {
+private fun gauge(ui: Ui, g: Box, cents: Double?, colour: FloatArray) {
     val u = ui.unit
     val mid = g.x + g.w / 2
     ui.panel(g, Colours.INK, 0.9f, corner = 12f, edge = 0.3f)

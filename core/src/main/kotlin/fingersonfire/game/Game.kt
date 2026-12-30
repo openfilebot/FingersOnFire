@@ -122,7 +122,7 @@ class Game(g: Gfx, private val host: Host) {
             At.JAM -> jam()
             At.GEAR -> { if (gear.frame()) at = At.HOME; gear.asked?.let { gear.asked = null; report = Reported(it.id, it.name, it.by, it.owner, At.GEAR); at = At.REPORT } }
             At.REPORT -> reporting()
-            At.SETUP -> if (setup?.frame() != false) { setup = null; at = At.SETTINGS }
+            At.SETUP -> if (setup?.frame() != false) { setup = null; at = setupFrom }
             At.TUNE -> tuning()
             At.SETTINGS -> settingsPage()
             At.READING -> reading()
@@ -176,12 +176,12 @@ class Game(g: Gfx, private val host: Host) {
         when (ask) {
             is Ask.Song -> open(ask.id) {}
             is Ask.Do -> begin(ask.task)
-            Ask.Jam -> { playFreely(); d.chain.tone = Tone.BUILT_IN[tone]; at = At.JAM }
+            Ask.Jam -> jamming()
             Ask.Tune -> tune(false, null, At.HOME, null)
             Ask.Arcade -> enter(all.firstOrNull { it.id == d.scores.song && it.state == null }?.id ?: all.first { it.state == null }.id, At.HOME)
             Ask.Gear -> at = At.GEAR
             Ask.Settings -> at = At.SETTINGS
-            Ask.Cable -> { host.askForInput(); if (host.cableReady) { setup = Setup(d); at = At.SETUP } }
+            Ask.Cable -> { host.askForInput(); if (host.cableReady) setUp(At.HOME) }
             Ask.Account -> { d.note = null; at = At.ACCOUNT }
             Ask.Refresh -> refresh()
             else -> {}
@@ -362,7 +362,7 @@ class Game(g: Gfx, private val host: Host) {
     private var lobbyFrom = At.HOME
     /** Keys instead of a guitar: as the player chose, or by what is plugged in. */
     private var keysChosen: Boolean? = null
-    private val byKeys get() = keysChosen ?: !host.cableReady
+    private val byKeys get() = keysChosen ?: !host.cableThere
     /** The chosen part at every level, once they are made. */
     private var hard: List<Part>? = null
     private var hardOf: Any? = null
@@ -416,7 +416,7 @@ class Game(g: Gfx, private val host: Host) {
             val a = max(0.0, (p.strikes.firstOrNull()?.time ?: 0.0) - 1.5)
             start(At.ARCADE) { Play(d, s, songId, part, p, a, p.length, null, true, false, 1.0, a, false, Arcade(p, l, d.scores.noFail), keys) }
         }
-        if (keys) go() else inTune(::part, ::go)
+        if (keys) go() else inTune(::part, then = ::go)
     }
 
     /** Letters are being typed, for the table. */
@@ -426,6 +426,8 @@ class Game(g: Gfx, private val host: Host) {
     // ---- free playing
     private var free: Capture? = null
     private var freeOpens = Part.GUITAR
+
+    private fun jamming() = inTune({ null }, bass = false) { playFreely(); d.chain.tone = Tone.BUILT_IN[tone]; at = At.JAM }
 
     /** Listens for a guitar in the tuning it was last given. */
     private fun playFreely() {
@@ -469,6 +471,8 @@ class Game(g: Gfx, private val host: Host) {
 
     // ---- the cable, tuning, settings and reading
     private var setup: Setup? = null
+    private var setupFrom = At.SETTINGS
+    private fun setUp(from: At) { setup = Setup(d) { stringsChecked += false }; setupFrom = from; at = At.SETUP }
     private var tuner: TuneUp? = null
     private var tuneFrom = At.HOME
     private var tuned: (() -> Unit)? = null
@@ -482,11 +486,12 @@ class Game(g: Gfx, private val host: Host) {
     /**
      * Before the guitar is listened to. The first time since the app was opened, and whenever it is not tuned as
      * [part] wants it, that comes first and [then] after. The song may already have been moved to fit; whether that
-     * still fits is asked again each time.
+     * still fits is asked again each time. A cable that still waits for the player's permission counts: the tuning
+     * screen is where it is waited for. [bass] is the chosen part's, unless no song is meant.
      */
-    private fun inTune(part: () -> Part?, then: () -> Unit) {
-        if (!host.cableReady) return then()
-        val bass = song?.let { it.parts[this.part].info.bass } ?: return
+    private fun inTune(part: () -> Part?, bass: Boolean? = song?.let { it.parts[this.part].info.bass }, then: () -> Unit) {
+        if (!host.cableThere) return then()
+        if (bass == null) return
         fun fits(p: Part) = Change(d.strung(p.info.bass), Strung.of(p), p.used).none
         var p = part()
         if (p != null && !fits(p)) { song = song?.plain; p = part() ?: return then() }
@@ -506,10 +511,10 @@ class Game(g: Gfx, private val host: Host) {
         at = tuneFrom
         if (tuneFrom == At.JAM) playFreely()
         when (out) {
-            TuneUp.Out.Back -> {}
+            TuneUp.Out.Back, TuneUp.Out.Skip -> {}
             TuneUp.Out.Ready -> then?.invoke()
             // The moved song is asked about like any other: the strings may still have to be heard.
-            is TuneUp.Out.Move -> song?.let { s -> d.away("Moving the song", { s.moved(out.by) }) { song = it; if (then != null) inTune(again, then) else news = "The song now sounds ${Words.steps(out.by)} ${if (out.by > 0) "higher" else "lower"}, to fit your guitar." } }
+            is TuneUp.Out.Move -> song?.let { s -> d.away("Moving the song", { s.moved(out.by) }) { song = it; if (then != null) inTune(again, then = then) else news = "The song now sounds ${Words.steps(out.by)} ${if (out.by > 0) "higher" else "lower"}, to fit your guitar." } }
         }
     }
 
@@ -523,7 +528,7 @@ class Game(g: Gfx, private val host: Host) {
         when (w) {
             SettingsScreen.Wish.Back -> at = At.HOME
             is SettingsScreen.Wish.Change -> d.change(w.to)
-            SettingsScreen.Wish.Cable -> { setup = Setup(d); at = At.SETUP }
+            SettingsScreen.Wish.Cable -> setUp(At.SETTINGS)
             SettingsScreen.Wish.Forget -> if (sure) { d.progress.forget(); d.scores.forget(); tasks = null; sure = false } else sure = true
             SettingsScreen.Wish.Privacy -> { page = Page.PRIVACY; at = At.READING }
             SettingsScreen.Wish.Notices -> { page = Page.NOTICES; at = At.READING }

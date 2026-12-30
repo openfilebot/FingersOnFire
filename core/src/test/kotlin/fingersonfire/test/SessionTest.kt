@@ -42,12 +42,12 @@ private class Room(val part: Part, val guitarist: SimPlayer) {
 }
 
 val sessionTest = suite("session") {
-    val song = sample?.let { Feedpak.open(it) }
-    fun room(who: SimPlayer) = song?.let { s -> Room(s.load(s.parts.first { it.id == "lead" }), who) }
+    val song by lazy { Feedpak.open(SampleSong.bytes) }
+    fun room(who: SimPlayer) = Room(song.load(song.parts.first { it.id == "lead" }), who)
     fun show(name: String, r: Room) = println("        $name: " + r.passes.joinToString(" ") { "%.0f%%@%.2f".format((it.pass.clean ?: 0.0) * 100, it.pass.speed) + when (it.next) { Climb.Next.FASTER -> "+"; Climb.Next.SLOWER -> "-"; Climb.Next.PROOF -> " proof:"; Climb.Next.DONE -> " done"; Climb.Next.SPLIT -> " split"; else -> "" } })
 
     case("a good player climbs from 85 % to full speed, proves it, and is done") {
-        val r = room(SimPlayer(1, spreadMs = 15.0)) ?: return@case println("        (sample song not found: skipped)")
+        val r = room(SimPlayer(1, spreadMs = 15.0))
         r.session.practise(14.9, 21.5, 0.85); r.run(240.0) { r.passes.lastOrNull()?.next == Climb.Next.DONE }; show("good player", r)
         same(Climb.Next.DONE, r.passes.last().next); near(1.0, r.passes.last().pass.speed, 1e-9)
         val n = r.part.strikes.count { it.time >= 14.9 && it.time < 21.5 }; for (p in r.passes.filter { it.pass.from == 14.9 }) same((0 until n).map { it + r.part.strikes.indexOfFirst { s -> s.time >= 14.9 } }, p.pass.results.map { it.strike }, "strikes of a pass")
@@ -55,11 +55,11 @@ val sessionTest = suite("session") {
         near(0.0, r.passes.flatMap { p -> p.pass.results.mapNotNull { it.offMs } }.average(), 6.0, "timing through every loop and speed, ms")
     }
     case("a player who leaves notes out is slowed down, not praised") {
-        val r = room(SimPlayer(2, fault = { k, s -> if (k % 5 < 2) emptyList() else s.notes })) ?: return@case
+        val r = room(SimPlayer(2, fault = { k, s -> if (k % 5 < 2) emptyList() else s.notes }))
         r.session.practise(14.9, 21.5, 0.9); r.run(60.0); show("two notes in five left out", r); same(true, r.passes.size >= 5); same(true, r.passes.all { it.pass.clean!! < 0.8 }); same(true, r.session.climb.speed < 0.85)
     }
     case("wait for me: the song stops at a note left out, and goes on when it is played") {
-        var skip = true; val r = room(SimPlayer(3, spreadMs = 8.0, fault = { k, s -> if (k == 30 && skip) emptyList() else s.notes })) ?: return@case
+        var skip = true; val r = room(SimPlayer(3, spreadMs = 8.0, fault = { k, s -> if (k == 30 && skip) emptyList() else s.notes }))
         r.session.waiting = true; r.session.practise(14.9, 21.5, 1.0); r.run(20.0) { r.log.any { it is Session.Waits } }
         same(30, (r.log.first { it is Session.Waits } as Session.Waits).strike); r.run(3.0); same(1, r.log.count { it is Session.Waits }, "it keeps waiting"); r.log.clear(); skip = false
         // The wrong note first, then the right one.
@@ -70,7 +70,7 @@ val sessionTest = suite("session") {
         r.run(1.5); same(true, r.log.filterIsInstance<Session.Struck>().count { it.result.strike > 30 && it.result.hit } >= 2, "and the next notes count")
     }
     case("pulled out: passes go by unheard, and the speed stays") {
-        val r = room(SimPlayer(4, fault = { _, _ -> emptyList() })) ?: return@case
+        val r = room(SimPlayer(4, fault = { _, _ -> emptyList() }))
         r.session.practise(14.9, 21.5, 0.8); r.run(60.0); same(true, r.passes.size >= 3); same(0.8, r.session.climb.speed); same(true, r.passes.drop(1).all { it.pass.clean == null && it.advice == null })
     }
 }

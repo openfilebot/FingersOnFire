@@ -57,9 +57,8 @@ class Played(val results: List<Result>, val of: Int, val extras: Int) {
 }
 
 val judgeTest = suite("judge") {
-    val song = sample?.let { Feedpak.open(it) }
-    fun part(id: String) = song?.let { s -> s.load(s.parts.first { it.id == id }) }
-    fun sampled(name: String, id: String, body: (Part) -> Unit) = case(name) { body(part(id) ?: return@case println("        (sample song not found: skipped)")) }
+    val song by lazy { Feedpak.open(SampleSong.bytes) }
+    fun sampled(name: String, id: String, body: (Part) -> Unit) = case(name) { body(song.load(song.parts.first { it.id == id })) }
     fun report(what: String, p: Played) = println("        %-34s %s".format(what, p))
 
     for ((id, least) in listOf("lead" to 90.0, "bass" to 90.0)) for (speed in listOf(1.0, 0.5)) sampled("the sample's $id, played well at ${(speed * 100).toInt()} %", id) { p ->

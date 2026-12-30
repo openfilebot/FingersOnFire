@@ -64,7 +64,7 @@ val practiceTest = suite("practice") {
         same(listOf("Part A", "Part B", "Part A"), PartMap(part(listOf(a, up, near))).order.map { it.first.name })
     }
     case("the sample song: every strike in exactly one piece, and repeats found") {
-        val song = Feedpak.open(sample ?: return@case println("        (sample song not found: skipped)"))
+        val song = Feedpak.open(SampleSong.bytes)
         for (id in listOf("lead", "bass")) { val p = song.load(song.parts.first { it.id == id }); val m = PartMap(p)
             println("        $id: " + m.order.joinToString(" ") { it.first.name.removePrefix("Part ") } + "; " + m.pieces.joinToString { "${it.name} x${it.places.size}" })
             same(p.strikes.indices.toList(), m.order.flatMap { it.second.firstStrike until it.second.endStrike }, "$id strikes covered"); same(true, m.pieces.any { it.places.size > 1 }, "$id repeats") }

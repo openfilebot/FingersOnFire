@@ -30,7 +30,7 @@ val songTest = suite("song") {
         val at = o.mix.stems[3].attacks; val want = o.parts[0].strikes.filter { s -> s.notes.none { it.has(Tech.LEGATO) } }; val hit = want.count { s -> at.any { abs(it - s.time * RATE) < 0.012 * RATE } }; println("        lead: $hit of ${want.size} written strikes heard within 12 ms"); same(true, hit > want.size * 0.8) // the attack finder loses some under echo and drive
     }
     case("easier: fewer notes, spread evenly, on the beats, and nothing new") {
-        val parts = NightDrive.parts() + (sample?.let { b -> Feedpak.open(b).let { f -> f.parts.filter { it.problem == null }.map { f.load(it) } } } ?: emptyList())
+        val parts = NightDrive.parts() + Feedpak.open(SampleSong.bytes).let { f -> f.parts.map { f.load(it) } }
         for (p in parts) { same(true, Easier.of(p, 1.0) === p); var before = Int.MAX_VALUE
             for (share in listOf(0.9, 0.7, 0.5, 0.3, 0.1)) { val e = Easier.of(p, share); same(true, e.strikes.size <= before && e.strikes.size >= p.strikes.size * share * 0.8, "$share of ${p.strikes.size}: ${e.strikes.size}"); before = e.strikes.size
                 for (s in e.strikes) { val o = p.strikes.first { it.time == s.time }; for (n in s.notes) same(true, o.notes.any { it.string == n.string && it.fret == n.fret }) }

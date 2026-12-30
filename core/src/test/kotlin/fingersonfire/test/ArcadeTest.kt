@@ -23,7 +23,7 @@ private fun runThrough(a: Arcade, r: Random, hit: Double, tight: Double, goOn: B
 
 val arcadeTest = suite("arcade") {
     val night by lazy { NightDrive.open(48_000).parts }
-    fun parts(): List<Part> = night + (sample?.let { b -> val f = Feedpak.open(b); f.parts.filter { it.problem == null }.map { f.load(it) } } ?: emptyList())
+    fun parts(): List<Part> = night + Feedpak.open(SampleSong.bytes).let { f -> f.parts.map { f.load(it) } }
 
     case("a perfect run makes exactly the most points there are, on every part and level, and earns gold (gate A1)") {
         var n = 0
@@ -52,7 +52,7 @@ val arcadeTest = suite("arcade") {
 }
 
 val arcadeGameTest = suite("arcade game") {
-    fun world(name: String, body: World.() -> Unit) = case(name) { if (sampleSound == null) return@case println("        (sample song not found: skipped)"); World().body() }
+    fun world(name: String, body: World.() -> Unit) = case(name) { World().body() }
     fun World.enter(song: String = "song") { run(0.1); press("song $song"); press("arcade"); run(0.3); same(true, has("start"), "no lobby") }
     fun World.keys(seconds: Double, skip: (Int) -> Boolean = { false }, until: () -> Boolean = { false }): Boolean { var last = game.play?.now ?: 0.0; var n = (seconds * 120).toInt(); while (n-- > 0) { if (until()) return true; step(); val p = game.play ?: return until(); if (p.paused) { last = p.now; continue }; val t = p.songAt(frame.toDouble()); for ((k, s) in p.part.strikes.withIndex()) if (s.time > last && s.time <= t && !skip(k)) for (x in s.notes) if (!x.has(Tech.IGNORE)) game.strike(x.string, frame * 1_000_000_000 / rate); last = t }; return until() }
 

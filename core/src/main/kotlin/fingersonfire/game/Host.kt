@@ -67,6 +67,8 @@ interface Host {
     /** The input in the player's words: which cable is in use, or what is wrong. */
     val cable: String
     val cableReady: Boolean
+    /** A cable is plugged in and may be listened to, though the player may not have been asked yet. What is played with it is tuned first. */
+    val cableThere: Boolean get() = cableReady
     /** Any input at all may be listened to. Without one, a song goes by the output's clock and is played by keys. */
     val canHear: Boolean get() = true
     /** Runs something slow elsewhere. */
