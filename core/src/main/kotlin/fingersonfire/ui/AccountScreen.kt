@@ -26,7 +26,8 @@ class AccountScreen {
             ui.words(own, x, b.y + 132 * u, b.w - 96 * u, 20f, Colours.PALE)
             ui.tell("owns", own, b)
             ui.words("When you disconnect, everything of this account leaves the game at once. Your scores stay on this device.", x, b.y + 190 * u, b.w - 96 * u, 16f, Colours.DIM)
-            if (ui.button("leave account", "Disconnect", Box(x, b.bottom - 100 * u, 200 * u, 58 * u), size = 18f)) wish = Wish.Leave
+            if (ui.button("to songs", "Back to your songs", Box(x, b.bottom - 100 * u, 260 * u, 58 * u), Ui.Look.MAIN, size = 19f)) wish = Wish.Back
+            if (ui.button("leave account", "Disconnect", Box(x + 280 * u, b.bottom - 100 * u, 200 * u, 58 * u), size = 18f)) wish = Wish.Leave
         } else if (waiting) {
             val side = min(b.h - 96 * u, 380 * u)
             val pic = Box(b.right - side - 48 * u, b.y + (b.h - side) / 2, side, side)
