@@ -56,12 +56,12 @@ class SampleSource(private val decoder: Decoder) : Source {
 }
 
 /** The game on a device that is not there: its time, its sound and its picture go by as fast as they can be worked out. */
-class World(val g: Gfx = Blind(), override val store: MapStore = MapStore(), override val source: SampleSource = SampleSource(sampleSound!!), val width: Int = 1600, val height: Int = 900, known: Boolean = true) : Host {
+class World(val g: Gfx = Blind(), override val store: MapStore = MapStore(), override val source: SampleSource = SampleSource(sampleSound!!), val width: Int = 1600, val height: Int = 900, known: Boolean = true, checked: Boolean = true) : Host {
     override val rate = 48_000; override val pictures = PICTURES; override val writer = AwtWriter; override var cable = "Real Tone Cable ready"; override var cableReady = true; override var canHear = true
     override val output = ClockMap(rate); override val input = ClockMap(rate); var today = 100L; var delayMs = 0.0
     override fun work(job: () -> Unit) { worked = true; if (apart) kotlin.concurrent.thread(isDaemon = true) { job() } else job() }; override fun day() = today; var ears = false; override fun listen(on: Boolean) { ears = on }; var apart = false; val visits = ArrayList<String>(); override fun visit(address: String) = visits.add(address); override var wallet = WalletLink(store, "", { throw java.io.IOException() }); override fun privacy() = "Private."; override fun notices() = "Notices."; override val reports = "help@example.invalid"
     init { if (known) store.write("met", "1") }
-    val game = Game(g, this); private val out = FloatArray(BLOCK * 2); var frame = 0L; var guitarist: SimPlayer? = null; var louder = 1f
+    val game = Game(g, this).also { if (checked) it.stringsChecked += listOf(false, true) }; private val out = FloatArray(BLOCK * 2); var frame = 0L; var guitarist: SimPlayer? = null; var louder = 1f
     /** What the player's hands add: sound from input frame on. */
     val hands = ArrayList<Pair<Long, FloatArray>>(); private val synth = GuitarSynth(rate, 9); private var before = -9.0; var heardOut: ((FloatArray) -> Unit)? = null; var coil: ((FloatArray) -> FloatArray)? = null
     private val ringing = HashMap<Pair<Int, Int>, FloatArray>(); private var ringOf: Part? = null
@@ -127,6 +127,28 @@ fun worldTool(a: List<String>) {
     val w = World(g, st, width = a[0].toInt(), height = a[1].toInt(), known = "welcome" !in steps); w.source.items = listOf(Item("cube", 1, "Chrome Cube", "0x22…2222", null), Item("no", 1, "Member's Fox", "fox.eth", "Not in your account")); w.source.gear["cube"] = Demo.cube(); w.run(0.2)
     for (s in steps) when { s.toDoubleOrNull() != null -> w.run(s.toDouble()); s == "played" -> w.guitarist = SimPlayer(3, spreadMs = 14.0); s == "hopeless" -> w.guitarist = SimPlayer(6, spreadMs = 14.0, fault = { k, x -> if (k % 5 == 0) x.notes else emptyList() }); s == "badly" -> w.guitarist = SimPlayer(3, spreadMs = 20.0, fault = { k, x -> if (k % 5 == 2) x.notes.map { it.copy(fret = it.fret + 1) } else x.notes }); listOf("size=", "neck=", "left=", "contrast=", "palette=", "effects=").any(s::startsWith) || s == "welcome" -> {}; s.startsWith("tuning=") -> { w.source.six = true; w.source.tuning = Words.TUNINGS.getValue(s.drop(7)) }; s.startsWith("pluck=") -> s.drop(6).split(':').let { (k, v) -> w.hands += w.frame + 600 to GuitarSynth(48_000, 3).render(listOf(Pluck(0.0, k.toInt(), v.toDouble(), 2.0)), 2.1); w.run(0.7) }; s == "code" -> { w.wallet = WalletLink(st, "abc", Phone(mood = "silent")); w.apart = true; w.press("connect"); w.run(2.0) { Thread.sleep(2); w.has("code") } }; else -> w.press(s) }
     g.save(File(a[2])); println("on the screen: " + w.game.seen.filter { it.usable }.joinToString { it.id }); kotlin.system.exitProcess(0)
+}
+
+val stringCheckTest = suite("string check") {
+    // Night Drive needs no sample file and nothing decoded.
+    fun world(store: MapStore = MapStore()) = World(store = store, source = SampleSource(Decoder { _, _ -> error("nothing to decode") }), checked = false).apply { run(0.1); press("song night-drive") }
+    val synth = GuitarSynth(48_000, 3)
+    fun World.pluck(s: Int, pitch: Double = Part.GUITAR[s].toDouble()) { hands += frame + 1200 to synth.render(listOf(Pluck(0.0, s, pitch, 1.5)), 1.6); run(1.0) }
+    case("the first song waits for every open string, low E first, each in tune before the next") {
+        val w = world(); w.press("play"); w.run(0.2)
+        same(null, w.game.play, "the song did not wait"); same(true, "low E" in w.says("check title")!!, w.says("check title")!!)
+        w.pluck(1); same(true, "low E" in w.says("check title")!!, "the A string passed for the low E"); same(true, "sounds like the A string" in w.says("tuning")!!, w.says("tuning")!!)
+        w.pluck(0, Part.GUITAR[0] - 0.3); same(true, "low E" in w.says("check title")!!, "a flat string passed"); same(true, "Tighten" in w.says("tuning")!!, w.says("tuning")!!)
+        for (s in 0..5) { same(true, "open ${Words.STRINGS[s]} string" in w.says("check title")!!, w.says("check title")!!); same(null, w.game.play); w.pluck(s) }
+        w.run(1.5); same(true, w.game.play != null, "the song never started: ${w.says("tuning")}")
+        w.press("leave"); w.press("play"); w.run(0.2); same(true, w.game.play != null, "asked twice in one run")
+        val again = world(w.store); again.press("play"); again.run(0.2); same(null, again.game.play, "not asked after opening again"); same(true, again.has("check title"))
+    }
+    case("back starts nothing, arcade with a guitar asks too, and playing by keys does not") {
+        val w = world(); w.press("play"); w.run(0.2); w.pluck(0); w.press("back"); w.run(0.2); same(null, w.game.play); w.press("play"); w.run(0.2); same(true, "low E" in w.says("check title")!!, "what was half done counted")
+        w.press("back"); w.press("arcade"); w.run(0.3); w.press("start"); w.run(0.2); same(null, w.game.play); same(true, w.has("check title"))
+        w.press("back"); w.run(0.2); w.press("by keys"); w.press("start"); w.run(0.5); same(true, w.game.play != null, "keys need no strings")
+    }
 }
 
 val tunerTest = suite("tuner") {

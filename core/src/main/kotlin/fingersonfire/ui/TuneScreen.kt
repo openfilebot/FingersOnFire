@@ -98,17 +98,8 @@ class TuneScreen {
         ui.text(v.cents?.takeIf { abs(it) < 95 }?.let { "%+.1f cents".fill(it) } ?: "", mid, top + 182 * u, 16f, Colours.DIM, align = 0.5f)
         ui.tell("tuning", (if (v.note == "-") v.say else "${v.note}. ${v.say}") + (v.cents?.takeIf { abs(it) < 95 }?.let { ", %+.0f cents".fill(it) } ?: ""), Box(mid - 300 * u, top, 600 * u, 200 * u))
 
-        // Near the note a needle; far from it, how much of the way is left.
         val g = Box(mid - 380 * u, top + 220 * u, 760 * u, 56 * u)
-        ui.panel(g, Colours.INK, 0.9f, corner = 12f, edge = 0.3f)
-        val near = v.cents == null || abs(v.cents) <= 60
-        val whole = if (near) 50.0 else 600.0
-        for (k in -10..10) ui.panel(Box(mid + k * 36 * u - 1 * u, g.y + (if (k % 5 == 0) 12 else 21) * u, 2 * u, g.h - (if (k % 5 == 0) 24 else 42) * u), if (k == 0) Colours.GOOD else Colours.DIM, if (k == 0) 1f else 0.6f, corner = 0f)
-        if (v.cents != null) {
-            val x = mid + (v.cents / whole).coerceIn(-1.0, 1.0).toFloat() * 360 * u
-            if (!near) ui.panel(Box(min(x, mid), g.y + 24 * u, max(2 * u, abs(x - mid)), g.h - 48 * u), c, 0.5f, corner = 3f)
-            ui.panel(Box(x - 5 * u, g.y - 6 * u, 10 * u, g.h + 12 * u), c, 1f, corner = 5f, edge = 0.8f)
-        }
+        gauge(ui, g, v.cents, c)
         val y = g.bottom + 34 * u
         pegs(ui, v, colours, mid, y, v.finish != null || v.tunings != null)?.let { wish = it }
         val foot = y + 148 * u

@@ -2,7 +2,7 @@ package fingersonfire.test
 
 import kotlin.system.exitProcess
 
-private val suites = listOf(lanesTest, containersTest, feedpakTest, timeTest, stretchTest, playerTest, pluckTest, noteTest, calibrationTest, cableInputTest, judgeTest, practiceTest, modelTest, effectTest, sessionTest, exploreTest, ownTest, uiTest, toneTest, progressTest, arcadeTest, arcadeGameTest, tunerTest, inTuneTest, elsewhereTest, neckTest, songTest, wireTest, gameTest)
+private val suites = listOf(lanesTest, containersTest, feedpakTest, timeTest, stretchTest, playerTest, pluckTest, noteTest, calibrationTest, cableInputTest, judgeTest, practiceTest, modelTest, effectTest, sessionTest, exploreTest, ownTest, uiTest, toneTest, progressTest, arcadeTest, arcadeGameTest, stringCheckTest, tunerTest, inTuneTest, elsewhereTest, neckTest, songTest, wireTest, gameTest)
 
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "stretch") return stretchTool(args.drop(1))
