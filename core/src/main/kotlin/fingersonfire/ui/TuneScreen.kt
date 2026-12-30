@@ -10,17 +10,16 @@ class TuneScreen {
     sealed interface Wish {
         object Back : Wish; object Hear : Wish; object Move : Wish
         class To(val name: kotlin.String) : Wish
-        class String(val k: Int) : Wish
     }
 
     /**
      * [now] is the string asked for, or -1 when all are [done]. [mood]: 0 waiting, 1 not there yet, 2 right.
-     * [move] says what moving the song would mean, or is null when it cannot be. With [pick], any string may be tapped.
+     * [move] says what moving the song would mean, or is null when it cannot be.
      */
     class View(
         val title: kotlin.String, val lead: kotlin.String, val notes: List<kotlin.String>, val names: List<kotlin.String>, val now: Int, val done: List<Boolean>,
         val say: kotlin.String, val mood: Int, val cents: Double?, val move: kotlin.String? = null,
-        val tunings: List<kotlin.String>? = null, val tuning: kotlin.String = "", val pick: Boolean = false,
+        val tunings: List<kotlin.String>? = null, val tuning: kotlin.String = "",
     )
 
     fun draw(ui: Ui, v: View, colours: Array<FloatArray>, lowBelow: Boolean = false, leftHanded: Boolean = false): Wish? = ui.within(840f, 725f) { whole(ui, v, colours, lowBelow, leftHanded) }
@@ -38,7 +37,7 @@ class TuneScreen {
         ui.tell("tune title", "${v.title}. ${v.lead}", Box(mid - wide / 2, 82 * u, wide, 100 * u))
 
         val neck = Box(mid - wide / 2, 194 * u, wide, (if (v.tunings == null) 250 else 212) * u)
-        neck(ui, neck, v, colours, lowBelow, leftHanded)?.let { wish = it }
+        neck(ui, neck, v, colours, lowBelow, leftHanded)
 
         val c = if (v.mood == 2) Colours.GOOD else if (v.cents == null) Colours.PALE else if (abs(v.cents) < 15) Colours.GOLD else Colours.HOT
         ui.text(v.say, mid, neck.bottom + 16 * u, 26f, c, align = 0.5f, bold = true, most = wide)
@@ -69,8 +68,7 @@ class TuneScreen {
     }
 
     /** Frets across and strings one above the other, lying as the player has the neck on the road. */
-    private fun neck(ui: Ui, b: Box, v: View, colours: Array<FloatArray>, lowBelow: Boolean, leftHanded: Boolean): Wish? {
-        var wish: Wish? = null
+    private fun neck(ui: Ui, b: Box, v: View, colours: Array<FloatArray>, lowBelow: Boolean, leftHanded: Boolean) {
         val u = ui.unit
         val n = v.notes.size
         ui.panel(b, floatArrayOf(.10f, .055f, .05f), 1f, floatArrayOf(.055f, .03f, .035f), 1f, corner = 14f, edge = 0.35f)
@@ -99,11 +97,8 @@ class TuneScreen {
             if (on) ui.panel(Box(x(nut - 30 * u, 20 * u), y - 10 * u, 20 * u, 20 * u), Colours.WHITE, 0.15f, corner = 10f, edge = 1.6f)
             ui.text(if (done) "in tune" else if (on) "play" else "", x(end + 55 * u), y - 11 * u, 16f, if (done) Colours.GOOD else Colours.GOLD, align = 0.5f, bold = true)
             val says = "${v.names[s]} string, ${if (done) "in tune" else if (on) "play it now" else "waiting"}"
-            val row0 = Box(b.x, y - row / 2, b.w, row)
-            if (!v.pick) ui.tell("string $s", says, row0)
-            else { if (ui.hit("string $s", row0, Role.BUTTON, "Only this string: $says")) wish = Wish.String(s); ui.ring("string $s", row0, 8f) }
+            ui.tell("string $s", says, Box(b.x, y - row / 2, b.w, row))
         }
-        return wish
     }
 }
 

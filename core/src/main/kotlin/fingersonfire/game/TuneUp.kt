@@ -27,7 +27,7 @@ import fingersonfire.ui.TuneScreen
  *
  * [part] is what is about to be played, or null to keep the tuning the guitar is in. With [starts], something is
  * waiting to be played as soon as the guitar is ready. With neither, this is the tuner on its own, where any tuning
- * may be chosen and any string tapped.
+ * may be chosen.
  */
 internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: Part?, private val starts: Boolean) {
     sealed interface Out {
@@ -43,7 +43,9 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
     private val count = if (bass) max(4, (part?.used?.maxOrNull() ?: 0) + 1) else 6
     private var is_ = d.strung(bass)
     private var to = part?.let { Strung.of(it) } ?: if (free) is_.copy(capo = 0) else is_
-    private var change = Change(is_, to, used)
+    /** Every string is gone through, so what changes counts all of them; moving the song only those it plays. */
+    private var change = Change(is_, to, (0 until count).toList())
+    private var movable = Change(is_, to, used).song
     private val done = BooleanArray(count)
     private var current = 0
     private var again = false
@@ -76,7 +78,8 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
 
     private fun restart(wanted: Strung) {
         to = wanted
-        change = Change(is_, to, used)
+        change = Change(is_, to, (0 until count).toList())
+        movable = Change(is_, to, used).song
         done.fill(false)
         again = false
         over = -1.0
@@ -140,7 +143,7 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
         val string = if (current < 0) "" else Words.STRINGS[current]
         val title = when {
             current < 0 -> if (starts) "Ready to play" else "In tune"
-            to.open[current] == Strung.standard(bass).open[current] -> "Play the open $string string"
+            name(to.open[current]) == name(Strung.standard(bass).open[current]) -> "Play the open $string string"
             else -> "Tune the $string string to ${name(sounds(to, current))}"
         }
         val say = when {
@@ -152,12 +155,12 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
             else -> "${if (t.cents > 0) "Loosen" else "Tighten"} it: ${Words.steps(t.cents.roundToInt())} to go" to 1
         }
         // Only while nothing has been touched.
-        val by = change.song.takeIf { part != null && !again && done.none { it } }
+        val by = movable.takeIf { part != null && !again && done.none { it } }
         val move = by?.let { "The song sounds ${Words.steps(it)} ${if (it > 0) "higher" else "lower"}, at the same speed. Your ${if (bass) "bass" else "guitar"} stays as it is." }
         return TuneScreen.View(
             title, lead(), List(count) { name(sounds(to, it)) }, List(count) { Words.STRINGS[it] }, current, done.toList(),
             say.first, say.second, if (current < 0 || wrong != null) null else t?.cents, move,
-            if (free) Words.TUNINGS.keys.toList() else null, Words.TUNINGS.entries.firstOrNull { Strung.of(it.value).open == to.open }?.key ?: "", free,
+            if (free) Words.TUNINGS.keys.toList() else null, Words.TUNINGS.entries.firstOrNull { Strung.of(it.value).open == to.open }?.key ?: "",
         )
     }
 
@@ -165,10 +168,9 @@ internal class TuneUp(private val d: Desk, val bass: Boolean, private val part: 
         if (current >= 0) listen()
         when (val wish = TuneScreen().draw(d.ui, view(), d.strings, d.neck == Screen.Neck.FRETS_LOW_BELOW, d.settings.leftHanded)) {
             TuneScreen.Wish.Back -> return Out.Back
-            TuneScreen.Wish.Move -> return Out.Move(change.song ?: 0)
+            TuneScreen.Wish.Move -> return Out.Move(movable ?: 0)
             TuneScreen.Wish.Hear -> hear()
             is TuneScreen.Wish.To -> restart(Strung.of(Words.TUNINGS.getValue(wish.name)))
-            is TuneScreen.Wish.String -> { done[wish.k] = false; over = -1.0; ask(wish.k) }
             null -> {}
         }
         return if (over > 0 && d.seconds > over) Out.Ready else null
