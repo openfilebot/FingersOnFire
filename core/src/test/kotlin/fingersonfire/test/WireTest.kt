@@ -131,7 +131,7 @@ val wireTest = suite("wire") {
     }
     case("something sealed: the player signs once, the service answers late, and the next one of the month needs no signature") {
         val gate = { kind: Int -> """{"version":$kind,"chain":"BaseMainnet","tokenAddress":"0xAb","threshold":"5","cid":"c","epoch":670,"marketCapTarget":10,"oracleAddress":"0x5","encryptedAesKey":"c2VhbGVk"}""" }
-        fun owned(g: String) = Owned("i", true, null, "T", "x", false, null, g, null, "p", "0x2", 0, null, null, 0)
+        fun owned(g: String) = Owned("i", true, null, "T", "x", false, null, g, null, "p", "0x2", 0, null, 0)
         var cap = BigInteger("12"); var signs = 0; var ok = true; var got: Map<*, *> = emptyMap<Any, Any>()
         val s = Service { m, args -> when { m == "getMarketCap" -> Candid.write(listOf(Candid.Choice("x"))).let { "DIDL".toByteArray() + byteArrayOf(1, 0x6b, 1) + Unlocker.leb(BigInteger.valueOf(Candid.tag("ok"))) + byteArrayOf(0x7d, 1, 0, 0) + Unlocker.leb(cap) }
             else -> { got = args[0] as Map<*, *>; if (ok) { val inner = Candid.write(listOf(mapOf("encrypted_key" to ByteArray(192) { 7 }, "verification_key" to ByteArray(96) { 8 }))); /* the same record as the "ok" of a choice */ val body = inner.drop(4 + 1).toByteArray(); val types = 2; val rest = body.toList(); val at = rest.size - (2 + 192 + 1 + 96); val table = rest.take(at - 2).toByteArray(); "DIDL".toByteArray() + byteArrayOf((types + 1).toByte()) + table + byteArrayOf(0x6b, 1) + Unlocker.leb(BigInteger.valueOf(Candid.tag("ok"))) + byteArrayOf((types - 1).toByte(), 1, types.toByte(), 0) + rest.drop(at).toByteArray() }

@@ -36,9 +36,9 @@ class FocPieces(private val context: Context, private val testnet: Boolean) : Pi
         )
     }
 
-    override fun piece(owner: String, cid: String, calibration: Boolean, most: Int): ByteArray? = attempt {
-        val wallet = wallet(owner)
-        val ref = PieceRef(cid, 0L, emptyList(), walletAddress = wallet, cdnEnabled = wallet != null, chain = chain(calibration))
+    override fun piece(cid: String, calibration: Boolean, most: Int): ByteArray? = attempt {
+        // Straight from the storage providers, which foc-cache finds on chain by the piece's address. No CDN.
+        val ref = PieceRef(cid, 0L, emptyList(), chain = chain(calibration))
         // A file too large for one piece is published as a list of pieces; foc-cache tells which this is.
         val parts = cache.openFblSessionOrNull(ref, prefetchInBackground = false)
         if (parts == null) whole(ref, most) else parts.use {
@@ -54,9 +54,9 @@ class FocPieces(private val context: Context, private val testnet: Boolean) : Pi
         }
     }
 
-    override fun clear(owner: String, cid: String, most: Int): ByteArray? = attempt {
+    override fun clear(cid: String, most: Int): ByteArray? = attempt {
         // One raw block, by its IPFS address, from the gateways foc-cache knows and finds.
-        whole(PieceRef(cid, 0L, emptyList(), walletAddress = wallet(owner), chain = chain(testnet), ipfsIndexed = true, unixFsRoot = cid), most)
+        whole(PieceRef(cid, 0L, emptyList(), chain = chain(testnet), ipfsIndexed = true, unixFsRoot = cid), most)
     }
 
     override fun drop(cid: String) { attempt { cache.remove(cid) } }
@@ -75,11 +75,9 @@ class FocPieces(private val context: Context, private val testnet: Boolean) : Pi
     catch (e: Exception) { Log.w("foc", "not fetched", e); null }
 
     private fun tooLarge(): Nothing = throw FormatException("This is too large to open safely.")
-    private fun wallet(owner: String) = owner.takeIf { ADDRESS.matches(it) }
     private fun chain(calibration: Boolean) = if (calibration) FocChain.CALIBRATION else FocChain.MAINNET
 
     private companion object {
         const val STEP = 1 shl 20
-        val ADDRESS = Regex("0x[0-9a-fA-F]{40}")
     }
 }

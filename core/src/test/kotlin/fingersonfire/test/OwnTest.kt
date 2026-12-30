@@ -57,8 +57,8 @@ private class Me(override var address: String?) : Account { override fun sign(ty
 private class Store(val desk: Desk) : Pieces {
     val kept = HashMap<String, ByteArray>(); val dropped = ArrayList<String>(); val kinds = ArrayList<String>(); var online = true
     private fun get(cid: String): ByteArray? = kept[cid] ?: desk.files.entries.firstOrNull { online && it.key in cid }?.value?.also { kept[cid] = it; desk.asked += cid }
-    override fun piece(owner: String, cid: String, calibration: Boolean, most: Int) = get(cid).also { kinds += "piece" }
-    override fun clear(owner: String, cid: String, most: Int) = get(cid).also { kinds += "clear" }
+    override fun piece(cid: String, calibration: Boolean, most: Int) = get(cid).also { kinds += "piece" }
+    override fun clear(cid: String, most: Int) = get(cid).also { kinds += "clear" }
     override fun drop(cid: String) { kept.remove(cid); dropped += cid }
 }
 private class Shoebox : Saved { val all = HashMap<String, ByteArray>(); override fun read(name: String) = all[name]; override fun write(name: String, data: ByteArray?) { if (data == null) all.remove(name) else all[name] = data } }
@@ -108,6 +108,11 @@ val ownTest = suite("own") {
         fun why(d: Desk, me: Me = Me(ME), key: KeyUnwrapper? = KeyUnwrapper { _, _ -> kek.clone() }) = library(d, me, key).let { x -> x.refresh(); try { x.open(x.entries.single().item); "opened" } catch (e: FormatException) { e.message!! } }
         same(true, "changed after it was sealed" in why(Desk(listOf(gated), mapOf("baga" to seal(kek, file).also { it[500]++ })))); same(true, "not the file its record describes" in why(Desk(listOf(gated), mapOf("baga" to seal(kek, file.copyOf(99))))))
         same(true, "does not hold" in why(Desk(listOf(gated), holds = "0x1"))); same(true, "could not be checked" in why(Desk(listOf(gated), holds = null))); same(true, "Connect your account" in why(Desk(listOf(gated)), Me(null))); same(true, "cannot open sealed" in why(Desk(listOf(gated)), key = null)); same(true, "could not be fetched" in why(Desk(listOf(gated))))
+    }
+    case("a sealed file opens when its record also carries the lookup hash of its address") {
+        val (car, root) = pack(seal(kek, file))
+        val listed = row("0x2", """{"piece":"baga","name":"Song.feedpak.enc","pt_hash":"${sha256(file).hex()}","gate":"${gateOf()}"}""", """,{"name":"sha256_ct","type":"str","value":"${sha256(root.toByteArray()).hex()}"}""")
+        val l = library(Desk(listOf(listed), mapOf("baga" to car)), Me(ME)); l.refresh(); same(true, file.contentEquals(l.open(l.entries.single().item)))
     }
     case("a clear file is proved by its address, and a wrong copy is thrown away") {
         fun clear(name: String, served: ByteArray): Pair<Library, Store> { val d = Desk(listOf(row("0x1", """{"fcid":"$name","name":"a.feedpak"}""")), mapOf(name to served)); val s = Store(d); return Library(d, Index(d), Me(null), null, s).also { it.refresh() } to s }

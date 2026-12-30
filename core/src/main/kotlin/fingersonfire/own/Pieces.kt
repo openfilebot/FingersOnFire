@@ -11,10 +11,10 @@ import java.io.IOException
  * On Android this is the library `foc-cache`, and nothing else in the game fetches content.
  */
 interface Pieces {
-    /** What a Filecoin provider keeps for [owner], whole; one stored in several parts comes back joined. Null when it cannot be had. */
-    fun piece(owner: String, cid: String, calibration: Boolean, most: Int): ByteArray?
+    /** What a Filecoin provider keeps, whole; one stored in several parts comes back joined. Null when it cannot be had. */
+    fun piece(cid: String, calibration: Boolean, most: Int): ByteArray?
     /** What is published in the clear, by its IPFS address. Null when it cannot be had. The caller proves it. */
-    fun clear(owner: String, cid: String, most: Int): ByteArray?
+    fun clear(cid: String, most: Int): ByteArray?
     /** Throws away a copy that turned out wrong, so that it is fetched again next time. */
     fun drop(cid: String)
 }

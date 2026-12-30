@@ -21,8 +21,6 @@ data class PieceRef(
     val pieceCid: String,
     val size: Long,
     val providerServiceUrls: List<String>,
-    val walletAddress: String? = null,
-    val cdnEnabled: Boolean = false,
     val chain: FocChain = FocChain.MAINNET,
     val ipfsIndexed: Boolean = false,
     val unixFsRoot: String? = null,

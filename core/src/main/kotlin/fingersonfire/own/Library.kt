@@ -48,7 +48,7 @@ class Owned(
     val id: String, val song: Boolean, val slot: Slot?, val title: String, val by: String, val sample: Boolean, val gate: Gate?, val gateText: String?,
     /** Where it is: in the clear, or sealed. */
     val clear: String?, val sealed: String?,
-    val owner: String, val size: Long, val plainHash: String?, val storedHash: String?, val block: Long,
+    val owner: String, val size: Long, val plainHash: String?, val block: Long,
 )
 
 enum class Access { SAMPLE, OPEN, LOCKED, UNKNOWN }
@@ -140,7 +140,6 @@ class Index(private val net: Net, private val url: String = "https://rpc.rabdi.d
                 by = mark["author"].text().ifEmpty { row["owner"].text() }.take(100), sample = (mark["sample"].flag() || says["sample"].flag()) && clear != null,
                 gate = gate, gateText = gateJson, clear = clear, sealed = sealed, owner = row["owner"].text().lowercase(), size = payload["size"].num().toLong(),
                 plainHash = payload["pt_hash"].text().removePrefix("sha256:").lowercase().ifEmpty { null },
-                storedHash = (payload["sha256_ct"].text().ifEmpty { payload["sha256"].text() }).ifEmpty { says["sha256_ct"].text() }.removePrefix("sha256:").lowercase().ifEmpty { null },
                 block = whole(row["createdAt"])?.toLong() ?: 0,
             )
         }
@@ -250,11 +249,12 @@ class Library(private val net: Net, private val index: Index, private val accoun
 
     private fun unseal(o: Owned, most: Int): ByteArray {
         val how = unwrapper ?: throw FormatException("This is sealed, and this version cannot open sealed files.")
-        if (!Regex("0x[0-9a-f]{40}").matches(o.owner) || !Regex("[a-z0-9]+").matches(o.sealed!!)) throw FormatException("Its record is damaged.")
+        if (!Regex("[a-z0-9]+").matches(o.sealed!!)) throw FormatException("Its record is damaged.")
         val test = o.gate?.chain?.name?.endsWith("SEPOLIA") == true
-        val stored = pieces.piece(o.owner, o.sealed, test, most + (most shr 4)) ?: throw FormatException("It could not be fetched just now.")
+        val stored = pieces.piece(o.sealed, test, most + (most shr 4)) ?: throw FormatException("It could not be fetched just now.")
         val inside = Car.open(stored) ?: stored
-        if (o.storedHash != null && sha256(inside).hex() != o.storedHash && sha256(stored).hex() != o.storedHash) { pieces.drop(o.sealed); throw FormatException("This is not the file its record describes, so it was not opened.") }
+        // A record's `sha256_ct` is not checked here: despite the name it hashes the text of the file's root address, for
+        // looking records up, not any bytes. The sealed file proves itself as it opens, and `pt_hash` proves what was in it.
         val key = how.key(o, account)
         return try { Envelope.open(inside, key) } finally { key.fill(0) }
     }
@@ -265,7 +265,7 @@ class Library(private val net: Net, private val index: Index, private val accoun
         val name = Car.name(cid) ?: throw FormatException("Its address is not one this version knows.")
         // Only the address of the bytes themselves. The address of a tree of blocks would fetch its top block alone.
         if (!cid.startsWith("bafkrei")) throw FormatException("It is published in a way this version cannot read.")
-        val b = pieces.clear(o.owner, cid, most) ?: throw FormatException("It could not be fetched just now.")
+        val b = pieces.clear(cid, most) ?: throw FormatException("It could not be fetched just now.")
         if (b.size > most) throw FormatException("This is too large to open safely.")
         if (sha256(b).hex() != name) { pieces.drop(cid); throw FormatException("This is not the file its address names, so it was not opened.") }
         return b
