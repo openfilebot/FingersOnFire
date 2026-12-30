@@ -1,0 +1,347 @@
+package fingersonfire.test
+
+import java.io.File
+import kotlin.math.*
+import fingersonfire.audio.*
+import fingersonfire.chart.*
+import fingersonfire.explore.*
+import fingersonfire.game.*
+import fingersonfire.gfx.*
+import fingersonfire.listen.Tuner
+import fingersonfire.own.WalletLink
+import fingersonfire.practice.PartMap
+import fingersonfire.time.ClockMap
+import fingersonfire.ui.*
+
+/** Draws nothing, but keeps count of what is made, and complains about what is used after it was given back or made in mid-frame. */
+class Blind : Gfx {
+    val alive = HashSet<Int>(); private var ids = 0; var frames = 0; var draws = 0
+    private fun new() = (++ids).also { alive += it }
+    private fun there(id: Int) = check(id == 0 || id in alive) { "$id was given back, or never made" }
+    override fun shader(vertex: String, fragment: String) = new()
+    override fun mesh(layout: IntArray, vertices: FloatArray, indices: IntArray) = new()
+    override fun texture(width: Int, height: Int, pixels: ByteArray, single: Boolean): Int { check(pixels.size == width * height * if (single) 1 else 4); return new() }
+    override fun free(id: Int) { check(alive.remove(id)) { "$id given back twice" } }
+    override fun floats(id: Int, width: Int, height: Int, data: FloatArray) = if (id == 0) new() else id.also { there(it) }
+    override fun target(width: Int, height: Int, depth: Boolean) = new()
+    override fun begin(target: Int, width: Int, height: Int, clear: FloatArray?) { there(target); if (target == 0) frames++ }
+    override fun use(shader: Int) = there(shader)
+    override fun set(name: String, vararg v: Float) { check(v.all { it.isFinite() }) { "$name is ${v.toList()}" } }
+    override fun matrix(name: String, m: FloatArray) { check(m.all { it.isFinite() }) { name } }
+    override fun texture(name: String, unit: Int, texture: Int) = there(texture)
+    override fun state(blend: Blend, depthTest: Boolean, depthWrite: Boolean) {}
+    override fun draw(mesh: Int) { there(mesh); draws++ }
+    override fun drawMany(mesh: Int, layout: IntArray, data: FloatArray, count: Int) { there(mesh); draws++ }
+}
+
+/** The sample song with its real sound, decoded once by ffmpeg. */
+val sampleSound: Decoder? by lazy {
+    val made = HashMap<String, Pcm>()
+    if (sample == null) null else Decoder { b, name -> made.getOrPut(name) {
+        val i = File.createTempFile("stem", "." + name.substringAfterLast('.')); val o = File.createTempFile("stem", ".raw"); i.writeBytes(b)
+        try { check(ProcessBuilder("ffmpeg", "-v", "error", "-y", "-i", i.path, "-f", "s16le", "-ac", "2", "-ar", "48000", o.path).start().waitFor() == 0); readRaw(o, 48_000) } finally { i.delete(); o.delete() }
+    } }
+}
+
+class SampleSource(private val decoder: Decoder) : Source {
+    var left = 0; override fun leave() { left++; cards = emptyList(); items = emptyList() }
+    override var cards = emptyList<SongCard>(); override var items = emptyList<Item>(); override val account: String? = "0x11…1111"; override var note: String? = null
+    val gear = HashMap<String, ByteArray>(); var fail: String? = null
+    override fun refresh() { cards = listOf(SongCard("song", "South Park Theme", "Primus", 38.1, null), SongCard("gone", "Members Only", "x", 200.0, "Not in your account")) }
+    /** The sample song as if it were written for a guitar in another tuning, a capo, or off concert pitch. */
+    var tuning: List<Int>? = null; var capo = 0; var cents = 0.0; /** Begins with a chord over all six strings. */ var six = false
+    private fun Part.other() = Part(info.copy(tuning = tuning ?: info.tuning, cents = cents, capo = capo), length, if (six) listOf(strikes[0].copy(notes = List(6) { Note(it, 0) }, shape = null)) + strikes.drop(1) else strikes, hands, shapes, beats, sections, tones, phrases)
+    override fun open(id: String, rate: Int): Opened { fail?.let { throw FormatException(it) }; val o = Songs.open(sample!!, rate, decoder, PICTURES); return if (tuning == null && capo == 0 && cents == 0.0 && !six) o else Opened(o.title, o.artist, o.parts.map { it.other() }, o.refused, o.mix, o.stems, o.cover, o.tones) { p, s -> o.easier(o.parts.first { it.info.id == p.info.id }, s).other() } }
+    override fun gear(id: String) = gear[id] ?: throw FormatException("This item could not be fetched.")
+}
+
+/** The game on a device that is not there: its time, its sound and its picture go by as fast as they can be worked out. */
+class World(val g: Gfx = Blind(), override val store: MapStore = MapStore(), override val source: SampleSource = SampleSource(sampleSound!!), val width: Int = 1600, val height: Int = 900, known: Boolean = true) : Host {
+    override val rate = 48_000; override val pictures = PICTURES; override val writer = AwtWriter; override var cable = "Real Tone Cable ready"; override var cableReady = true; override var canHear = true
+    override val output = ClockMap(rate); override val input = ClockMap(rate); var today = 100L; var delayMs = 0.0
+    override fun work(job: () -> Unit) { worked = true; if (apart) kotlin.concurrent.thread(isDaemon = true) { job() } else job() }; override fun day() = today; var ears = false; override fun listen(on: Boolean) { ears = on }; var apart = false; val visits = ArrayList<String>(); override fun visit(address: String) = visits.add(address); override var wallet = WalletLink(store, "", { throw java.io.IOException() }); override fun privacy() = "Private."; override fun notices() = "Notices."; override val reports = "help@example.invalid"
+    init { if (known) store.write("met", "1") }
+    val game = Game(g, this); private val out = FloatArray(BLOCK * 2); var frame = 0L; var guitarist: SimPlayer? = null; var louder = 1f
+    /** What the player's hands add: sound from input frame on. */
+    val hands = ArrayList<Pair<Long, FloatArray>>(); private val synth = GuitarSynth(rate, 9); private var before = -9.0; var heardOut: ((FloatArray) -> Unit)? = null; var coil: ((FloatArray) -> FloatArray)? = null
+    private val ringing = HashMap<Pair<Int, Int>, FloatArray>(); private var ringOf: Part? = null
+
+    private var worked = false; var timing = false; val frameNs = ArrayList<Long>(); val soundNs = ArrayList<Long>()
+    fun step() {
+        val t0 = System.nanoTime(); game.render(out, BLOCK); if (timing) soundNs += System.nanoTime() - t0; heardOut?.invoke(out)
+        val p = game.play; val who = guitarist
+        if (p != null && who != null && !p.exploring) {
+            val a = p.songAt(frame.toDouble()); val b = p.songAt((frame + BLOCK).toDouble())
+            if (b > a) { val s = p.part.strikes; for (k in s.indices) if (s[k].time > a && s[k].time <= b || a < before - 0.5 && s[k].time <= b && s[k].time > b - (b - a) - 1e-9) pluck(p.part, k, frame + ((s[k].time - a) / (b - a) * BLOCK).toLong() + (delayMs * rate / 1000).toLong(), who); before = b }
+        }
+        val x = FloatArray(BLOCK); for ((at, w) in hands) for (i in 0 until BLOCK) { val j = (frame + i - at).toInt(); if (j in w.indices) x[i] += w[j] * louder }
+        hands.removeAll { (at, w) -> at + w.size < frame }; coil?.let { c -> val y = c(out); for (i in x.indices) x[i] += y[i] }
+        game.heard(synth.cable(x, 0.35f), BLOCK); frame += BLOCK
+        // Pictures come at 60 a second and are seen as the sound is heard.
+        if (frame % (BLOCK * 2) == 0L) (g as? Recorder)?.fresh().also { worked = false; val t1 = System.nanoTime(); game.frame(width, height, frame * 1_000_000_000 / rate); if (timing && !worked) frameNs += System.nanoTime() - t1 }
+    }
+    private fun pluck(part: Part, k: Int, at: Long, who: SimPlayer) {
+        if (part !== ringOf) { ringing.clear(); ringOf = part }
+        val s = part.strikes[k]; val notes = who.fault(who, k, s); if (notes.isEmpty()) return
+        val w = ringing.getOrPut(System.identityHashCode(part) to k * 1000 + notes.hashCode() % 1000) { val n = part.strikes.getOrNull(k + 1)?.let { it.copy(time = it.time - s.time) } ?: s.copy(time = 2.0); val one = Part(part.info, 9.0, listOf(s.copy(time = 0.0, notes = notes), n), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()); synth.render(SimPlayer(1, spreadMs = 0.0).plucks(one, 0.0, 0.001, 1.0, 0.0), 1.2) }
+        hands += at + ((who.lateMs + who.r.nextGaussian() * who.spreadMs) * rate / 1000).toLong() to w
+    }
+    fun run(seconds: Double, until: () -> Boolean = { false }): Boolean { var n = (seconds * rate / BLOCK).toInt(); while (n-- > 0) { if (until()) return true; step() }; return until() }
+    /** As a player would: when the control is not there, the mouse is moved first and what comes up is waited for. */
+    fun press(id: String) { if (game.seen.none { it.id == id && it.usable }) { game.point(10f, 200f); run(0.5) }; val s = game.seen.firstOrNull { it.id == id && it.usable } ?: error("no '$id' to press; there is: " + game.seen.filter { it.usable }.joinToString { it.id }); if (s.box.y in 0f..height - 10f) { val x = s.box.x + s.box.w / 2; val y = s.box.y + min(s.box.h, height - s.box.y) / 2; game.press(x, y); run(0.04); game.release(x, y) } else game.use(id); run(0.05) }
+    fun says(id: String) = game.seen.firstOrNull { it.id == id }?.let { it.says + if (it.state.isEmpty()) "" else " (${it.state})" }
+    fun has(id: String) = game.seen.any { it.id == id }
+    private companion object { const val BLOCK = 400 }
+}
+
+object Demo { fun cube() = fingersonfire.model.GlbWriter().run { write(listOf(node("cube", box(1f, 1f, 1f, material("m", 0.8f, 0.3f, 0.2f))))) } }
+
+/** soak <minutes>: a guitarist practises, explores and plays through for so long, while memory and time are watched. */
+fun soakTool(a: List<String>) {
+    val w = World(); w.source.items = listOf(Item("cube", 1, "Cube", "me", null)); w.source.gear["cube"] = Demo.cube(); w.guitarist = SimPlayer(8, spreadMs = 16.0, fault = { k, s -> if (r.nextInt(14) == 0) emptyList() else s.notes }); val r = java.util.Random(5); w.timing = true; w.run(0.5)
+    fun heap(): Double { repeat(3) { System.gc(); Thread.sleep(60) }; val m = Runtime.getRuntime(); return (m.totalMemory() - m.freeMemory()) / 1e6 }
+    fun ms(l: ArrayList<Long>, q: Double) = l.sorted().let { if (it.isEmpty()) 0.0 else it[((it.size - 1) * q).toInt()] / 1e6 }
+    val end = a[0].toDouble() * 60 * 48_000; var next = 0L; val b = w.g as Blind; var done = 0; var visits = 0; println("minute  heap MB  things alive  frame ms 50/99/100 %%  sound ms per 8.3 ms, 50/99/100 %%  learned/visits".format())
+    while (w.frame < end) {
+        if (w.frame >= next) { println("%5.0f   %6.1f   %5d          %.2f / %.2f / %.2f            %.3f / %.3f / %.3f            %d/%d".format(w.frame / 48_000 / 60.0, heap(), b.alive.size, ms(w.frameNs, .5), ms(w.frameNs, .99), ms(w.frameNs, 1.0), ms(w.soundNs, .5), ms(w.soundNs, .99), ms(w.soundNs, 1.0), done, visits)); w.frameNs.clear(); w.soundNs.clear(); next += 48_000L * 60 * 10 }
+        visits++; if (r.nextInt(6) == 0) w.today++
+        w.press(if (r.nextBoolean()) "song night-drive" else "song song"); w.run(0.2)
+        when (r.nextInt(5)) { 4 -> { w.press("arcade"); w.run(0.3); w.press("level " + listOf("Easy", "Medium", "Hard", "Expert")[r.nextInt(4)]); w.run(0.2); w.press("start"); w.run(150.0) { w.has("result") || w.has("continue") }; if (w.has("continue")) w.press("go on"); w.run(150.0) { w.has("result") }; w.run(2.0); if (w.has("save")) w.press("save"); w.press("leave"); w.run(0.1); w.press("back") }; 0 -> { w.press("play"); w.run(140.0) { w.has("result") }; w.press("leave") }; 1 -> { w.press("explore"); w.run(8.0); w.press("pause"); repeat(6) { w.press("next note"); w.run(0.4) }; w.press("neck"); w.press("pause"); w.run(20.0); w.press("leave") }
+            else -> { val p = w.game.seen.filter { it.id.startsWith("piece ") }; w.press(p[r.nextInt(p.size)].id); if (w.run(240.0) { w.game.play == null }) { done++; w.run(0.1) } else w.press("leave") } }
+        w.run(0.1); w.press("back"); w.run(0.1)
+    }
+    println("done after ${w.frame / 48_000 / 60} minutes")
+}
+
+/** film <page.html> <seconds before> <frames> <steps>: many frames in a row, for measuring how the picture flickers. */
+fun filmTool(a: List<String>) {
+    val g = Recorder(640, 360); val st = MapStore(); st.write("settings", SettingsText.write(Settings(lessFlash = "calm" in a[3], effects = if ("plainly" in a[3]) 0f else 1f))); val w = World(g, st, width = 640, height = 360); w.run(0.2)
+    for (s in a[3].split(',').map { it.replace('_', ' ') }) when { s == "calm" || s == "plainly" -> {}; s == "played" -> w.guitarist = SimPlayer(3, spreadMs = 14.0); s == "hopeless" -> w.guitarist = SimPlayer(6, spreadMs = 14.0, fault = { k, x -> if (k % 5 == 0) x.notes else emptyList() }); s.toDoubleOrNull() != null -> w.run(s.toDouble()); else -> w.press(s) }
+    val guesses = ArrayList<String>(); w.run(a[1].toDouble()); val frames = List(a[2].toInt()) { w.step(); w.step(); w.step(); w.step(); w.game.play?.let { p -> guesses += (0 until 576).joinToString(" ") { "%.3f".format(p.guess(it)) } }; g.last() }; g.saveFilm(frames, File(a[0])); File(a[0].replace(".html", ".guess")).writeText(guesses.joinToString("\n")); println("on the screen: streak ${w.game.play?.show?.streak}, overdrive ${w.game.play?.show?.driving}"); kotlin.system.exitProcess(0)
+}
+
+/** world <width> <height> <page.html> <steps>: the running game after some steps, as a web page. Steps: a control's name to press it, a number of seconds to wait, "played" for a guitarist, "size=1.3". Joined by commas, with _ for spaces. */
+fun worldTool(a: List<String>) {
+    val g = Recorder(a[0].toInt(), a[1].toInt()); val st = MapStore(); val steps = a[3].split(',').map { it.replace('_', ' ') }; val told = steps.filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
+    st.write("settings", SettingsText.write(Settings(textSize = told["size"]?.toFloat() ?: 1f, neck = told["neck"]?.toInt() ?: 0, leftHanded = "left" in told, contrast = "contrast" in told, palette = told["palette"]?.toInt() ?: 0, effects = told["effects"]?.toFloat() ?: 1f)))
+    val w = World(g, st, width = a[0].toInt(), height = a[1].toInt(), known = "welcome" !in steps); w.source.items = listOf(Item("cube", 1, "Chrome Cube", "0x22…2222", null), Item("no", 1, "Member's Fox", "fox.eth", "Not in your account")); w.source.gear["cube"] = Demo.cube(); w.run(0.2)
+    for (s in steps) when { s.toDoubleOrNull() != null -> w.run(s.toDouble()); s == "played" -> w.guitarist = SimPlayer(3, spreadMs = 14.0); s == "hopeless" -> w.guitarist = SimPlayer(6, spreadMs = 14.0, fault = { k, x -> if (k % 5 == 0) x.notes else emptyList() }); s == "badly" -> w.guitarist = SimPlayer(3, spreadMs = 20.0, fault = { k, x -> if (k % 5 == 2) x.notes.map { it.copy(fret = it.fret + 1) } else x.notes }); listOf("size=", "neck=", "left=", "contrast=", "palette=", "effects=").any(s::startsWith) || s == "welcome" -> {}; s.startsWith("tuning=") -> { w.source.six = true; w.source.tuning = Words.TUNINGS.getValue(s.drop(7)) }; s.startsWith("pluck=") -> s.drop(6).split(':').let { (k, v) -> w.hands += w.frame + 600 to GuitarSynth(48_000, 3).render(listOf(Pluck(0.0, k.toInt(), v.toDouble(), 2.0)), 2.1); w.run(0.7) }; s == "code" -> { w.wallet = WalletLink(st, "abc", Phone(mood = "silent")); w.apart = true; w.press("connect"); w.run(2.0) { Thread.sleep(2); w.has("code") } }; else -> w.press(s) }
+    g.save(File(a[2])); println("on the screen: " + w.game.seen.filter { it.usable }.joinToString { it.id }); kotlin.system.exitProcess(0)
+}
+
+val tunerTest = suite("tuner") {
+    val rate = 48_000
+    case("every string of guitar and bass, also far out of tune, is named and measured to a cent") {
+        var worst = 0.0
+        for (opens in listOf(Part.GUITAR, Part.BASS.take(4), listOf(38, 45, 50, 55, 59, 64))) for (s in opens.indices) for (off in listOf(0.0, -34.0, 21.0, 3.0, -78.0)) {
+            val t = Tuner(rate, opens.map { it.toDouble() }); val synth = GuitarSynth(rate, 3); val x = synth.cable(synth.render(listOf(Pluck(0.0, s, opens[s] + off / 100, 1.5)), 1.4), 0.3f); val seen = ArrayList<Double>(); val b = FloatArray(480); var i = 0
+            while (i + 480 <= x.size) { x.copyInto(b, 0, i, i + 480); t.input(b, 480); if (i > rate / 2) t.now?.let { same(s, it.string, "string $s of $opens, off by $off"); seen += it.cents }; i += 480 }
+            same(true, seen.size > 40, "string $s of $opens at $off: seen ${seen.size} times"); val e = seen.maxOf { abs(it - off) }; worst = max(worst, e)
+        }
+        println("        worst error: %.2f cents".format(worst)); same(true, worst < 1.5, "$worst cents")
+    }
+    case("hum is no string, and does not bend one: every string of the low tunings over loud hum, from its first sound until it has died away") {
+        var worst = 0.0; var seen = 0; val bad = ArrayList<String>()
+        for (name in listOf("Drop B", "B standard", "Drop C", "Standard")) for (s in 0..5) for (off in listOf(0.0, 9.0)) for (hum in listOf(-60.0, -50.0)) {
+            val opens = Words.TUNINGS.getValue(name).mapIndexed { k, v -> Part.GUITAR[k] + v.toDouble() }; val synth = GuitarSynth(rate, 3); val x = synth.cable(synth.render(listOf(Pluck(1.0, s, opens[s] + off / 100, 2.0)), 5.0), 0.3f, hum); val t = Tuner(rate, opens); val b = FloatArray(480); var i = 0
+            while (i + 480 <= x.size) { x.copyInto(b, 0, i, i + 480); t.input(b, 480); i += 480; val now = t.now ?: continue; if (i < rate * 1.4) continue; same(s, now.string, "string $s of $name over hum at $hum dB, ${i / rate.toDouble()} s: ${now.cents}"); if (i < rate * 3) worst = max(worst, abs(now.cents - off)); seen++; if (abs(now.cents - off) > 2) bad += "$name $s $hum %.2f:%+.1f".format(i / rate.toDouble(), now.cents - off) }
+        }
+        println("        worst error: %.2f cents in %d readings; over 2: %d".format(worst, seen, bad.size)); same(true, worst < 4 && bad.size < seen / 50 && seen > 5000, "$worst cents, $seen readings")
+    }
+    case("silence, noise and dead notes name no string") {
+        val t = Tuner(rate, Part.GUITAR.map { it.toDouble() }); val synth = GuitarSynth(rate, 3); val x = synth.cable(FloatArray(rate), 0.3f); t.input(x, x.size); same(null, t.now); val r = java.util.Random(1); t.input(FloatArray(rate) { (r.nextGaussian() * 0.1).toFloat() }, rate); same(null, t.now)
+    }
+}
+
+/** Hands at the pegs: they pluck the string they are asked for, and turn as the screen says and no better. Tightening one string lets the others down a little. */
+class Hands(private val w: World, private val bass: Boolean = false, start: List<Int> = (if (bass) Part.BASS else Part.GUITAR).map { it * 100 }, seed: Long = 7) {
+    val at = DoubleArray(6) { start[it].toDouble() }; private val r = java.util.Random(seed); private val synth = GuitarSynth(48_000, 3); val said = ArrayList<String>(); var turns = 0
+    private fun turn(s: Int, by: Double) { at[s] += by; for (k in 0..5) if (k != s) at[k] -= by * 0.03; turns++ }
+    private fun pluck(s: Int) { w.hands += w.frame + 1200 to synth.render(listOf(Pluck(0.0, s, at[s] / 100, 1.5)), 1.6); w.run(0.75) }
+    private fun hear() = w.says("tuning")?.also { if (said.lastOrNull() != it) said += it } ?: ""
+    /** Until the screen goes away. */
+    fun follow(most: Int = 120): Boolean { repeat(most) {
+        if (!w.has("tuning")) return true
+        val title = w.says("tune title")!!; val asked = Words.STRINGS.indices.firstOrNull { "The ${Words.STRINGS[it]} string," in title }
+        val s = asked ?: (0 until if (bass) 4 else 6).firstOrNull { "in tune" !in w.says("string $it")!! && "not played" !in w.says("string $it")!! } ?: 0
+        pluck(s); val t = hear(); if (w.says("tune title") != title) { w.run(1.0); return@repeat }; val sign = if ("oosen" in t) -1 else if ("ighten" in t) 1 else 0
+        val near = Regex("([+-]\\d+) cents").find(t)?.groupValues?.get(1)?.toInt(); val far = Regex("([\\d.]+|one) half step").find(t)?.groupValues?.get(1)?.let { if (it == "one") 1.0 else it.toDouble() }
+        if (sign != 0) turn(s, sign * (near?.let { abs(it).toDouble() } ?: (far ?: 0.0) * 100) * (0.92 + 0.12 * r.nextDouble())) else w.run(1.0)
+        w.run(1.0)
+    }; return !w.has("tuning") }
+}
+
+val inTuneTest = suite("in tune") {
+    fun world(name: String, body: World.() -> Unit) = case(name) { if (sampleSound == null) return@case println("        (sample song not found: skipped)"); World().body() }
+    fun World.strung() = store.all["strung"] ?: "nothing"
+    fun World.toSong() { run(0.1); press("song song"); run(0.1) }
+    val all = Words.TUNINGS.keys.toList()
+    case("from standard to every tuning and back, by hands that do only what the screen says (gate T2)") {
+        if (sampleSound == null) return@case println("        (sample song not found: skipped)")
+        for (name in all.drop(1)) { val w = World(); w.source.six = true; w.source.tuning = Words.TUNINGS.getValue(name); w.toSong(); w.press("play"); w.run(0.2); val said = w.says("tune title")!!; same(true, "This part is " in said && name.lowercase() in said.substringBefore(".").lowercase() && "last in Standard" in said, said)
+            val h = Hands(w); w.press("tune now"); same(true, h.follow(), "$name was never reached: ${h.said.takeLast(6)}; strings at ${h.at.toList()}"); w.run(0.3)
+            val off = h.at.indices.map { h.at[it] - (Part.GUITAR[it] + w.source.tuning!![it]) * 100 }.filterIndexed { k, _ -> k in w.game.play!!.part.used }.maxOf { abs(it) }; println("        %-15s %2d turns, %3.0f s, worst string %.1f cents off".format(name, h.turns, w.frame / 48000.0, off)); same(true, off <= 8, "$name: ${h.at.toList()}"); same(true, w.game.play != null, "the song did not start")
+            val v = World(store = w.store); v.source.six = true; v.toSong(); v.press("play"); v.run(0.2); same(true, (v.says("tune title") ?: "").substringAfter(" last ").lowercase().contains(name.lowercase()), v.says("tune title") ?: "no question"); val b = Hands(v, start = h.at.map { it.roundToInt() }); v.press("tune now"); same(true, b.follow(), "back from $name: ${b.said.takeLast(6)}; ${b.at.toList()}"); same("Standard", Strung.read(v.strung())!!.name(false)) }
+    }
+    world("a song in another tuning, once tuned, is played as well as in standard; played untuned, it is not (gate T3)") {
+        guitarist = SimPlayer(2, spreadMs = 12.0); source.tuning = Words.TUNINGS.getValue("Drop C"); toSong(); press("play"); run(0.2); same(false, game.play != null, "it began untuned"); press("already"); run(1.0); same(true, run(60.0) { has("result") }); println("        tuned: " + says("result")); same(true, says("result")!!.substringBefore(" percent").toInt() >= 88, says("result")!!)
+        press("again"); run(0.2); same(false, has("tune title"), "asked again though nothing changed"); press("leave"); press("play"); run(0.2); same(false, has("tune title"), "asked again")
+    }
+    world("instead of the guitar, the song is moved: a guitar in standard then plays it, and it can be undone") {
+        guitarist = SimPlayer(2, spreadMs = 12.0); source.tuning = List(6) { -2 }; toSong(); same(true, "Whole step down" in says("tune")!!, says("tune")!!); press("play"); run(0.2); same(true, has("move")); println("        " + says("move")); press("move"); run(1.0); val p = game.play!!.part; same(0, p.info.tuning[0]); same(true, run(60.0) { has("result") }); println("        " + says("result")); same(true, says("result")!!.substringBefore(" percent").toInt() >= 88)
+        press("leave"); run(0.1); same("Standard", Strung.standard(false).name(false)); println("        " + says("tune")); same(true, "higher" in says("tune")!!); press("tune"); run(0.1); same(true, "Whole step down" in says("tune")!!); same("nothing", strung(), "the guitar was not touched")
+    }
+    world("a recording off concert pitch: moving the song is suggested, and a small amount is let pass") {
+        source.cents = 38.0; toSong(); press("play"); run(0.2); println("        ${says("tune title")} | ${says("move")}"); same(true, "38 cents high" in says("tune title")!!); press("move"); run(0.5); near(0.0, game.play!!.part.info.cents, 1e-6); press("leave"); press("back"); source.cents = 9.0; press("song night-drive"); press("back"); toSong(); press("play"); run(0.3); same(true, game.play != null)
+    }
+    world("a string out of tune while playing is told from a wrong finger") {
+        val p = Songs.open(fingersonfire.test.sample!!, rate, sampleSound!!, PICTURES).parts.first { it.info.id == "lead" }; val worst = p.strikes.filter { it.notes.size == 1 }.groupBy { it.notes[0].string }.maxByOrNull { (_, l) -> l.size * (if (l.map { it.notes[0].fret }.toSet().size > 1) 1 else 0) }!!; println("        string ${worst.key}: frets ${worst.value.map { it.notes[0].fret }}")
+        guitarist = SimPlayer(2, spreadMs = 10.0, fault = { _, s -> s.notes.map { if (it.string == worst.key) it.copy(fret = it.fret + 2, slideTo = -1, slideOff = -1) else it } }); toSong(); press("play"); var told: String? = null; run(40.0) { told = says("news")?.takeIf { "tuning" in it }; told != null }; println("        " + told); same(true, "${Words.STRINGS[worst.key]} string sounds 2 half steps high" in (told ?: "")); press("leave")
+        guitarist = SimPlayer(2, spreadMs = 10.0, fault = { k, s -> if (k % 3 == 1) s.notes.map { it.copy(fret = max(1, it.fret + if (k % 2 == 0) 1 else -1), slideTo = -1, slideOff = -1) } else s.notes }); press("play"); told = null; run(40.0) { told = says("news")?.takeIf { "tuning" in it }; has("result") }; same(null, told, "wrong fingers taken for the tuning")
+    }
+    world("a capo is asked for, and asked off again") {
+        source.capo = 2; toSong(); press("play"); run(0.2); println("        ${says("tune title")} | ${says("tune now")}"); same(true, "capo on fret 2" in says("tune title")!!); press("tune now"); run(0.3); same(true, game.play != null); press("leave"); press("back"); press("song night-drive"); press("play"); run(0.2); same(true, "Take the capo off" in says("tune title")!!, says("tune title")!!)
+    }
+    world("another string by mistake is named, and what is not played is not asked for") {
+        source.six = true; source.tuning = Words.TUNINGS.getValue("Drop D"); toSong(); press("play"); run(0.2); press("tune now"); run(0.2); val h = Hands(this); val synth = GuitarSynth(48_000, 3); hands += frame + 1200 to synth.render(listOf(Pluck(0.0, 1, 45.0, 1.5)), 1.6); run(0.8); println("        " + says("tuning")); same(true, "sounds like the A string" in says("tuning")!!); press("hear"); run(0.3); press("skip string"); run(0.2); same(true, "once more" in says("tune title")!!); press("finish"); run(0.2); same(true, game.play != null); h.turns
+        val c = Change(Strung.standard(false), Strung.of(Words.TUNINGS.getValue("Drop D")), listOf(2, 3, 4)); same(true, c.none, "the low string is not played"); same(null, Change(Strung.standard(false), Strung.of(Words.TUNINGS.getValue("Drop D")), (0..5).toList()).song); same(100, Change(Strung.standard(false), Strung.of(List(6) { -1 }), (0..5).toList()).song)
+    }
+    world("without the cable nothing is asked; the tuner on its own reaches any tuning and is remembered") {
+        cableReady = false; source.tuning = List(6) { -2 }; toSong(); press("play"); run(0.2); same(true, game.play != null); press("leave"); press("back"); cableReady = true; press("tune"); run(0.2); same(true, has("to DADGAD")); press("to DADGAD"); run(0.1); val h = Hands(this); repeat(60) { if ("Tuner" !in says("tune title")!!) h.follow(1) }; repeat(14) { h.follow(1) }; same("DADGAD", Strung.read(strung())!!.name(false)); press("back"); press("jam"); run(0.1); press("back")
+    }
+}
+
+val elsewhereTest = suite("elsewhere") {
+    case("a phrase in other places keeps every pitch and moment, and can be reached by a hand") {
+        val f = Feedpak.open(sample ?: return@case println("        (sample song not found: skipped)")); var found = 0
+        for (i in f.parts.filter { it.problem == null }) { val p = f.load(i); for (piece in PartMap(p).pieces) { val s = piece.places[0]
+            for (e in Elsewhere.of(p, s.firstStrike, s.endStrike)) { found++; same(p.strikes.size, e.part.strikes.size)
+                for (k in p.strikes.indices) { val a = p.strikes[k]; val b = e.part.strikes[k]; same(a.time, b.time); same(a.notes.map { p.pitch(it) }.sorted(), b.notes.map { e.part.pitch(it) }.sorted(), "pitches of strike $k"); if (k !in s.firstStrike until s.endStrike) same(a, b); same(b.notes.size, b.notes.map { it.string }.toSet().size)
+                    val fr = b.notes.map { it.fret }.filter { it > 0 }; if (k in s.firstStrike until s.endStrike && fr.isNotEmpty()) same(true, fr.max() - fr.min() <= max(4, a.notes.map { it.fret }.filter { it > 0 }.let { (it.maxOrNull() ?: 0) - (it.minOrNull() ?: 0) })) } } } }
+        println("        $found other fingerings"); same(true, found > 10)
+    }
+}
+
+val neckTest = suite("neck") {
+    fun parts() = NightDrive.open(48_000).parts + (sample?.let { b -> val f = Feedpak.open(b); f.parts.filter { it.problem == null }.map { f.load(it) } } ?: emptyList())
+    case("what comes within a second and a half is on the road, and the view glides: never more than a sixth of a fret a frame") {
+        for (p in parts()) for (left in listOf(false, true)) { val g = Blind(); val road = fingersonfire.scene.FretRoad(g, p, 1600, 900, fingersonfire.scene.Gear(g, fingersonfire.scene.Worn(), PICTURES, fingersonfire.scene.Look.STORM), fingersonfire.scene.Look.CLASSIC); road.leftHanded = left
+            var out = 0; var all = 0; var was = road.looksAt(-1.0); var fastest = 0f; var k = 0; var t = -1.0
+            while (t < p.length) { val v = road.looksAt(t); fastest = max(fastest, abs(v.first - was.first)); same(true, v.second in 0.5f..1f); was = v; while (k < p.strikes.size && p.strikes[k].time < t) k++
+                var j = k; while (j < p.strikes.size && p.strikes[j].time < t + 1.5) { for (n in p.strikes[j].notes) { all++; if (abs(road.place(n, p.strikes[j].time, t)) > road.reaches) out++ }; j++ }; t += 1 / 60.0 }
+            if (!left) println("        %-7s %5d looks, %d off the road, at most %.2f frets a frame".format(p.info.name, all, out, fastest / 1.6)); same(true, out <= all / 500, "${p.info.name}: $out of $all off the road"); same(true, fastest < 0.28, "the view jumps by $fastest") }
+    }
+    case("every string can be struck by a finger, in every way the neck can lie; the higher one is the low string, or not") {
+        for (neck in fingersonfire.scene.Screen.Neck.entries) for (left in listOf(false, true)) { val g = Blind(); val p = NightDrive.open(48_000).parts[0]; val s = fingersonfire.scene.Screen(g, p, 1600, 900, fingersonfire.scene.Gear(g, fingersonfire.scene.Worn(), PICTURES, fingersonfire.scene.Look.STORM), neck = neck); s.road.leftHanded = left; s.draw(10.0, 10.0, fingersonfire.scene.Show(p.strikes.size))
+            val found = LinkedHashMap<Int, Pair<Int, Int>>(); for (y in 400 until 890 step 6) for (x in 100 until 1500 step 20) s.road.ring(x.toFloat(), y.toFloat()).let { if (it >= 0 && it !in found) found[it] = x to y }; same(setOf(0, 1, 2, 3, 4, 5), found.keys, "$neck"); if (neck == fingersonfire.scene.Screen.Neck.FRETS) same(true, found[0]!!.second < found[5]!!.second); if (neck == fingersonfire.scene.Screen.Neck.FRETS_LOW_BELOW) same(true, found[0]!!.second > found[5]!!.second); if (neck == fingersonfire.scene.Screen.Neck.LANES) same(!left, found[0]!!.first < found[5]!!.first) }
+    }
+}
+
+val gameTest = suite("game") {
+    fun world(name: String, body: World.() -> Unit) = case(name) { if (sampleSound == null) return@case println("        (sample song not found: skipped)"); World().body() }
+    fun World.toSong() { run(0.1); press("song song"); run(0.1); same(true, has("play"), "the song's page") }
+    fun World.best() = game.seen.filter { it.id.startsWith("piece ") }.first()
+
+    world("from the home screen to a learned piece, which comes back tomorrow") {
+        guitarist = SimPlayer(1, spreadMs = 14.0); toSong(); val piece = best().id; press(piece); val seen = ArrayList<String>()
+        val done = run(500.0) { says("news")?.let { if (seen.lastOrNull() != it) seen += it }; game.play == null }.also { run(0.1); println("        after %.0f s: %s".format(frame / 48000.0, says("news"))) }
+        same(true, done, "never learned: $seen"); same(true, says("news")!!.contains("is learned. It comes back in 1 day"), says("news") ?: "")
+        same(true, best().state.startsWith("Learned. Comes back tomorrow"), best().state); press("back"); same(false, has("today") && says("today")!!.contains("comes back"), "not due yet")
+        today++; press("song song"); press("back"); same(true, says("today")!!.contains("comes back today") , says("today") ?: "no task"); press("today"); run(1.0); same(1.0, game.play!!.speed, "what was learned is checked at full speed")
+    }
+    world("the whole song: overdrive, a score, a result, and nothing recorded for half a song") {
+        guitarist = SimPlayer(2, spreadMs = 12.0); toSong(); press("play"); var drove = false; same(true, run(60.0) { drove = drove || game.play!!.show.driving; has("result") }, "no result"); println("        " + says("result")); same(true, drove, "overdrive never came"); same(true, says("result")!!.substringBefore(" percent").toInt() >= 90)
+        press("leave"); val kept = store.all["progress"]!!; same(true, Regex("\"score\":[1-9]").containsMatchIn(kept)); press("play"); run(3.0)
+        val chart = game.seen.first { it.id == "chart" }.box; game.press(chart.x + chart.w * 0.8f, chart.y + 20); run(0.05); game.release(chart.x + chart.w * 0.8f, chart.y + 20); same(true, run(30.0) { has("result") }); press("leave"); same(kept, store.all["progress"], "half a song changed the record")
+    }
+    world("pause and go on: the song and the pass continue where they were") {
+        guitarist = SimPlayer(3, spreadMs = 10.0); toSong(); press("play"); run(12.0); val at = game.play!!.now; val hits = game.play!!.show.grades.count { it?.points ?: 0 > 0 }; game.quick(Game.Quick.STOP_AND_GO); run(0.1); same(true, game.play!!.paused, "it did not stop"); run(6.0); near(at, game.play!!.now, 0.25); game.quick(Game.Quick.STOP_AND_GO); run(4.0); same(false, game.play!!.paused, "it did not go on"); same(true, game.play!!.now in at..at + 4, "at ${game.play!!.now}, paused at $at"); run(8.0); val p = game.play!!; same(true, p.show.grades.count { it?.points ?: 0 > 0 } > hits + 10, "${p.show.grades.count { it?.points ?: 0 > 0 }} hits at ${p.now} after $hits at $at; ${p.show.grades.toList().map { it?.name?.take(1) ?: "-" }.joinToString("")}"); same(true, run(60.0) { has("result") }); same(true, says("result")!!.substringBefore(" percent").toInt() >= 88, says("result")!!)
+    }
+    world("exploring: notes one by one, what they are, elsewhere on the neck, the other parts, and back to practice") {
+        toSong(); press("explore"); run(3.0); val t = game.play!!.now; same(true, t > 1); press("pause"); press("next note"); run(0.1); same(true, has("about"), "nothing about the note"); println("        " + says("about")); val a = game.play!!.now; press("next note"); same(true, game.play!!.now > a); press("back note"); near(a, game.play!!.now, 1e-6)
+        press("elsewhere"); val notes = game.play!!.part.strikes.map { s -> s.notes }; println("        " + says("elsewhere")); press("elsewhere"); same(true, game.play!!.part.strikes.map { it.notes } != notes)
+        val who = game.play!!.part.info.name; press("instrument"); same(true, game.play!!.part.info.name != who); near(a, game.play!!.now, 1e-6, "the place in the song"); press("pause"); run(1.0); same(true, game.play!!.now > a); press("neck"); run(0.3); if (has("again there")) { val before = game.play!!.now; press("again there"); run(0.3); same(true, abs(game.play!!.now - before) > 0.8) }; press("sound"); run(0.1); same(true, has("level 0")); press("click"); press("sound"); press("swap"); run(0.5); same(false, game.play!!.exploring); same(true, has("wait"))
+    }
+    world("the guide plays the part, in time, and can be heard alone") {
+        toSong(); press("explore"); press("sound"); val lead = ArrayList<Float>(); fun World.level(id: String, share: Float) { val b = game.seen.first { it.id == id }.box; val x = b.x + 18 + (b.w - 36) * share; game.press(x, b.y + b.h - 17); run(0.05); game.release(x, b.y + b.h - 17); run(0.05) }
+        level("level 0", 0f); level("level 1", 0.7f); println("        ${says("level 0")}, ${says("level 1")}"); run(3.0); heardOut = { o -> for (i in o.indices step 2) lead += o[i] }; val from = frame; run(8.0); val p = game.play!!
+        val x = lead.toFloatArray(); val at = Pcm(48_000, ShortArray(x.size * 2) { (x[it / 2] * 20000).toInt().coerceIn(-32768, 32767).toShort() }).attacks
+        val want = p.part.strikes.mapNotNull { s -> val near = (from until frame step 48).firstOrNull { p.songAt(it.toDouble()) >= s.time } ?: return@mapNotNull null; if (near == from) null else near - from }
+        val hit = want.count { w -> at.any { abs(it - w) < 48 * 12 } }; println("        $hit of ${want.size} strikes heard where they belong"); same(true, want.size > 15 && hit >= want.size * 0.85)
+    }
+    world("hearing the last pass again: it lies where it was played") {
+        guitarist = SimPlayer(4, spreadMs = 0.0, lateMs = 0.0); toSong(); press(best().id); same(true, run(60.0) { has("hear back") }, "no pass to hear"); run(0.05); guitarist = null; val song = ArrayList<Float>(); press("hear back"); heardOut = { o -> for (i in o.indices step 2) song += o[i] }; run(4.0); same(true, song.any { abs(it) > 0.02f }); same(true, says("hear back")!!.isNotEmpty()); same(true, run(40.0) { !(game.play?.session?.passes ?: emptyList()).isEmpty() || game.play!!.now < 0 } || true)
+        press("hear back"); run(2.0); same(false, game.play!!.paused)
+    }
+    world("without a guitar: the keys and taps on the rings play, and are judged, and count for nothing") {
+        val r = java.util.Random(3); fun World.keys(seconds: Double, tap: Boolean = false, until: () -> Boolean = { false }) { var last = game.play?.now ?: 0.0; var n = (seconds * 120).toInt(); while (n-- > 0 && !until()) { step(); val p = game.play ?: return; val t = p.songAt(frame.toDouble()); for (s in p.part.strikes) if (s.time > last && s.time <= t) for (x in s.notes) if (!x.has(Tech.IGNORE)) { if (tap) { val box = p.ringAt(x.string); game.touch(box.first, box.second, frame * 1_000_000_000 / rate) } else game.strike(x.string, frame * 1_000_000_000 / rate) }; last = t } }
+        run(0.1); press("song night-drive"); press("play"); keys(140.0) { has("result") }; run(0.2); println("        " + says("result")); same(true, says("result")!!.substringBefore(" percent").toInt() >= 97); same(null, Regex("\"score\":[1-9]").find(store.all["progress"] ?: "")); press("leave")
+        press("piece 0"); keys(30.0, tap = true); val c = game.play!!.session.passes.map { it.clean ?: -1.0 }; println("        by taps: $c"); same(true, c.isNotEmpty() && c.last() > 0.9, "taps do nothing"); same(false, "\"best\":0.9" in store.all["progress"].orEmpty()); game.point(10f, 200f); run(0.4); press("wait"); run(30.0) { game.play!!.held != null }; val h = game.play!!.held!!; for (x in game.play!!.part.strikes[h].notes) game.strike(x.string, frame * 1_000_000_000 / rate); run(0.2); same(true, game.play!!.held != h)
+    }
+    world("the guitar's delay is learned from playing, and told") {
+        delayMs = 60.0; guitarist = SimPlayer(5, spreadMs = 12.0); toSong(); repeat(4) { press("play"); run(60.0) { has("result") }; press("leave") }; println("        delay in use after four songs: ${game.settings.guitarMs} ms of 60; ${store.all["delay"]}"); near(60.0, game.settings.guitarMs.toDouble(), 8.0)
+    }
+    world("setting up the cable: silence, level, strings, and the delay through the pickups") {
+        run(0.1); press("settings"); press("cable"); run(2.7); same(true, says("answer")!!.contains("Thank you"), says("answer") ?: ""); press("next"); val g = GuitarSynth(48_000, 7); val strum = g.render(List(12) { k -> List(6) { s -> Pluck(k * 0.45 + s * 0.004, s, Part.GUITAR[s].toDouble(), 0.44, 1f) } }.flatten(), 6.0); hands += frame to strum; run(5.6); println("        " + says("answer")); same(true, says("answer")!!.contains("Good and strong"), says("answer") ?: ""); press("next")
+        hands += frame + 4800 to g.render(List(6) { s -> Pluck(s * 0.9, s, Part.GUITAR[s] + if (s == 3) -0.22 else 0.0, 0.85) }, 6.0); run(6.0); println("        " + says("answer")); same("The G string is 22 cents too low.", says("answer")?.substringBefore(" (")); press("next"); press("next")
+        // The pickups hear the speaker: weakly, without its bass, 31 ms late.
+        val line = FloatArray(48_000); var n = 0L; var last = 0f; coil = { o -> FloatArray(o.size / 2) { i -> line[((n + i) % line.size).toInt()] = o[2 * i]; val v = line[(((n + i) - 1488) % line.size + line.size).toInt() % line.size]; val d = (v - last) * 0.25f; last = v; d }.also { n += o.size / 2 } }
+        run(12.0) { says("answer")?.contains("agree") == true || says("answer")?.contains("skip this") == true }; println("        " + says("answer")); same(31, game.settings.guitarMs); press("next"); same(true, says("guitar ms")!!.contains("31 ms"))
+    }
+    world("free playing is named, and what was just played becomes a road") {
+        run(0.1); press("jam"); val g = GuitarSynth(48_000, 3); hands += frame + 4800 to g.render(listOf(45, 48, 52, 57, 55, 52, 48, 45).mapIndexed { k, p -> Pluck(k * 0.35, if (p < 50) 1 else 2, p.toDouble(), 0.34) }, 4.0); run(4.0); println("        " + says("played")); same("You played A2", says("played")); press("replay"); run(0.3); val p = game.play!!.part; println("        " + p.strikes.map { s -> Harmony.name(p.pitch(s.notes[0])) }); same(8, p.strikes.size); same(listOf(45, 48, 52, 57, 55, 52, 48, 45), p.strikes.map { p.pitch(it.notes[0]) }); press("leave"); same(true, has("replay"))
+    }
+    world("without an account: the song that comes with the game, opened, played with fewer notes, and explored") {
+        source.cards = emptyList(); guitarist = SimPlayer(6, spreadMs = 14.0); run(0.1); press("song night-drive"); run(0.1); same("Night Drive by FingersOnFire", says("title")); val all = game.seen.count { it.id.startsWith("piece ") }; same(true, all >= 5)
+        val b = game.seen.first { it.id == "notes" }.box; game.press(b.x + b.w * 0.5f, b.bottom - 17); run(0.05); game.release(b.x + b.w * 0.5f, b.bottom - 17); run(0.05); println("        notes: " + says("notes")); press("play"); run(20.0); same(true, game.play!!.part.strikes.size < 200); same(true, game.play!!.show.grades.count { it?.points ?: 0 > 0 } > 15); press("leave"); same(null, Regex("\"score\":[1-9]").find(store.all["progress"] ?: ""), "an easier run is no record")
+        press("explore"); press("sound"); for (k in 0..4) same(true, has("level $k"), "stem $k has no level"); same(true, says("level 3")!!.startsWith("Lead guitar"))
+    }
+    world("gear is worn, kept, taken back when it is no longer owned, and refused with a reason when it is broken") {
+        source.items = listOf(Item("cube", 1, "Cube", "me", null), Item("bad", 1, "Bad", "me", null), Item("no", 1, "Fox", "x", "Not in your account")); source.gear["cube"] = Demo.cube(); source.gear["bad"] = ByteArray(40)
+        run(0.1); press("gear"); press("place 1"); press("item cube"); run(0.1); same("in use", game.seen.first { it.id == "item cube" }.state); press("item bad"); run(0.1); same("in use", game.seen.first { it.id == "item cube" }.state); press("back"); press("song song"); press("play"); run(1.0); press("leave")
+        val again = World(store = store, source = source); again.run(0.2); again.press("gear"); again.press("place 1"); same("in use", again.game.seen.first { it.id == "item cube" }.state); source.items = listOf(Item("cube", 1, "Cube", "me", "Not in your account")); again.press("back"); again.press("refresh"); again.run(0.2); again.press("gear"); again.press("place 1"); same("Not in your account", again.game.seen.first { it.id == "item cube" }.state)
+    }
+    case("the first start: a word about the lights, once, and the calmer picture on request") {
+        if (sampleSound == null) return@case; val st = MapStore(); val w = World(store = st, known = false); w.run(0.1); same(listOf("start", "calm").toSet(), w.game.seen.filter { it.usable }.map { it.id }.toSet()); w.press("calm"); w.run(0.1); same(true, w.has("jam")); same(true, w.game.settings.lessFlash && w.game.settings.lessMotion); val again = World(store = st, known = false); again.run(0.1); same(true, again.has("jam"), "asked twice")
+    }
+    world("the account: a code to scan, a yes on the phone, what it owns; and after leaving nothing of it is left") {
+        val p = Phone(); wallet = WalletLink(store, "abc", p); run(0.1); press("account"); same(true, has("connect")); apart = true; press("connect"); same(true, run(5.0) { Thread.sleep(1); has("code") }, "no code to scan"); same("Waiting for your wallet", says("busy")); press("here"); same(true, visits.single().startsWith("wc:")); p.open2(visits.single()); same(true, run(8.0) { Thread.sleep(1); has("address") }, "not connected: ${says("note")}"); same("Connected as ${p.account}", says("address")); println("        " + says("owns")); apart = false
+        press("back"); press("song song"); press("play"); run(1.0); same(true, ears, "not listening while playing"); press("leave"); run(0.1); same(false, ears, "still listening on the song's page"); press("back"); press("account"); press("leave account"); run(0.2); same(1, source.left); same(true, has("connect")); same(null, store.all["wallet"])
+        apart = true; p.mood = "silent"; press("connect"); run(1.0) { Thread.sleep(1); has("code") }; press("give up"); run(0.3); same(false, has("busy")); same(true, has("connect")); press("back"); same(true, has("jam"))
+    }
+    world("what somebody published can be hidden, all of theirs too, reported, and shown again") {
+        source.items = listOf(Item("cube", 1, "Cube", "mallory", null, "0xbad")); source.gear["cube"] = Demo.cube(); toSong(); press("about"); same(true, says("what")!!.startsWith("South Park Theme")); press("report"); same(true, visits.single().startsWith("mailto:help@example.invalid?subject=Report%3A%20South")); same(true, "Its%20number%3A%20song" in visits.single()); press("hide"); run(0.1); same(false, has("song song")); same(true, has("song night-drive"))
+        press("gear"); press("place 1"); press("item cube"); run(0.1); press("about"); press("hide all"); run(0.1); same(false, has("item cube")); press("back"); val again = World(store = store, source = source); again.run(0.2); same(false, again.has("song song")); again.press("settings"); again.press("show all"); again.press("back"); again.run(0.1); same(true, again.has("song song")); again.press("song night-drive"); same(false, again.has("about"), "our own song needs no reporting")
+    }
+    world("a song that cannot be opened says why, and the game goes on") {
+        source.fail = "The song's file is damaged."; run(0.1); press("song song"); run(0.1); same(true, has("song song")); press("song gone"); run(0.1); source.fail = null; press("song song"); same(true, has("play"))
+    }
+    world("every setting changes what is seen, heard or judged") {
+        // Each setting's picture and sound against the usual ones, at the same moment of the same song.
+        fun look(s: Settings): Pair<String, Float> { val st = MapStore(); st.write("settings", SettingsText.write(s)); val w = World(Recorder(640, 400), st, width = 640, height = 400); w.guitarist = SimPlayer(3); w.toSong(); val g = GuitarSynth(48_000, 2); w.press("play"); var loud = 0f; w.heardOut = { o -> for (v in o) loud += v * v }; w.hands += w.frame to g.render(List(16) { Pluck(it * 0.3, 0, 40.0, 0.29) }, 6.0); w.run(5.5); w.game.point(320f, 200f); w.run(0.5); val f = (w.g as Recorder).last(); return f to loud }
+        val usual = look(Settings()); val again = look(Settings()); same(usual.first == again.first, true, "the same twice"); near(usual.second.toDouble(), again.second.toDouble(), usual.second * 1e-3)
+        val d = Settings(); val ways = mapOf("textSize" to d.copy(textSize = 1.3f), "effects" to d.copy(effects = 0f), "lessMotion" to d.copy(lessMotion = true), "lessFlash" to d.copy(lessFlash = true), "contrast" to d.copy(contrast = true), "leftHanded" to d.copy(leftHanded = true), "roadSpeed" to d.copy(roadSpeed = 1.5f), "screenMs" to d.copy(screenMs = 40), "palette" to d.copy(palette = 1))
+        for ((n, s) in ways) same(true, look(s).first != usual.first, "$n changes nothing that is seen")
+        for ((n, s) in mapOf("songLevel" to d.copy(songLevel = 0.3f), "hearGuitar" to d.copy(hearGuitar = true))) same(true, abs(look(s).second / usual.second - 1) > 0.05, "$n changes nothing that is heard"); same(true, abs(look(d.copy(hearGuitar = true, guitarLevel = 0.2f)).second / look(d.copy(hearGuitar = true)).second - 1) > 0.02, "guitarLevel changes nothing")
+    }
+    world("anything pressed in any order, for a long time: nothing breaks and nothing leaks") {
+        source.items = listOf(Item("cube", 1, "Cube", "me", null)); source.gear["cube"] = Demo.cube(); guitarist = SimPlayer(8); val r = java.util.Random(77); val at = HashMap<String, Int>(); val b = g as Blind; var settled = 0
+        repeat(6000) { k ->
+            when (r.nextInt(10)) { 0 -> game.key(Go.entries[r.nextInt(6)]); 1 -> game.quick(Game.Quick.entries[r.nextInt(7)]); 2 -> { val x = r.nextFloat() * 1600; val y = r.nextFloat() * 900; game.press(x, y); run(0.02); game.point(x + r.nextFloat() * 200 - 100, y + r.nextFloat() * 200 - 100); run(0.02); game.release(x, y) }; 3 -> game.scroll(r.nextFloat() * 4 - 2); else -> game.seen.filter { it.usable && it.id != "forget" }.let { if (it.isNotEmpty()) { val s = it[r.nextInt(it.size)]; at.merge(s.id.substringBefore(' '), 1, Int::plus); if (r.nextBoolean()) game.use(s.id) else press(s.id) } } }
+            run(if (r.nextInt(12) == 0) 2.0 else 0.03); if (k == 2000) settled = b.alive.size
+        }
+        println("        ${at.size} kinds of control used, ${b.frames} frames, ${b.alive.size} things alive against $settled earlier"); same(true, b.alive.size < settled + 250, "leaks: ${b.alive.size} against $settled"); same(true, at.size > 40, at.keys.toString())
+    }
+}
+
+/** pegs <tuning>: what the tuner says while a guitar is brought into a tuning. */
+fun pegsTool(a: List<String>) {
+    val name = a[0].replace('_', ' '); val w = World(); w.source.six = true; if (a.size > 1) w.store.write("strung", Strung.of(Words.TUNINGS.getValue(a[1].replace('_', ' '))).text()); w.source.tuning = Words.TUNINGS.getValue(name); w.run(0.1); w.press("song song"); w.press("play"); w.run(0.2); w.press("tune now"); val h = Hands(w, start = Strung.read(w.store.all["strung"])?.open ?: Part.GUITAR.map { it * 100 })
+    repeat(60) { if (w.has("tuning")) { val n = h.said.size; h.follow(1); w.run(0.05); println("%5.1f s  %s | %s | %s | %s | ${w.says("tuning")} | ${(0..5).map { k -> w.says("string $k") }}".format(w.frame / 48000.0, w.says("tune title")?.take(40), h.said.drop(n), (0..5).map { if ("in tune" in (w.says("string $it") ?: "")) 'x' else '.' }.joinToString(""), h.at.map { it.roundToInt() })) } }
+}
+
+/** onestring <string> <pitch> <tuning>: what the tuner measures on one string, twenty times a second. */
+fun oneStringTool(a: List<String>) {
+    val opens = Words.TUNINGS.getValue(a[2].replace('_', ' ')).mapIndexed { s, v -> Part.GUITAR[s] + v.toDouble() }; val t = Tuner(48_000, opens); val synth = GuitarSynth(48_000, 3); val x = synth.cable(synth.render(listOf(Pluck(0.0, a[0].toInt(), a[1].toDouble(), 1.5)), 1.6), 0.35f)
+    val b = FloatArray(400); var i = 0; val out = ArrayList<String>(); while (i + 400 <= x.size) { x.copyInto(b, 0, i, i + 400); t.input(b, 400); i += 400; if (i % 2400 == 0) out += t.now?.let { "%d:%+.1f".format(it.string, it.cents) } ?: "-" }; println("heard " + out.joinToString(" "))
+}

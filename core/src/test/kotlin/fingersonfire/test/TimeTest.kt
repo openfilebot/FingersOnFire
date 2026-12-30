@@ -1,0 +1,87 @@
+package fingersonfire.test
+
+import java.io.File
+import java.util.Random
+import kotlin.math.abs
+import kotlin.math.sqrt
+import fingersonfire.chart.*
+import fingersonfire.time.ClockMap
+import fingersonfire.time.SongClock
+
+private const val RATE = 48_000
+private const val PAIR = 50_000_000L // a pair every 50 ms
+private const val BOOT = 9_000_000_000_000_000L // 104 days of uptime
+
+/** Error in ms of each prediction, made before the pair it is compared with is known. */
+private fun errors(map: ClockMap, n: Int, heard: (Int) -> Double, reported: (Int) -> Double): List<Double> =
+    (0 until n).mapNotNull { k ->
+        val t = BOOT + k * PAIR
+        val e = if (map.fitted) (map.frameAt(t) - heard(k)) / RATE * 1000 else null
+        map.add(t, reported(k)); e
+    }
+
+private fun rms(v: List<Double>) = sqrt(v.sumOf { it * it } / v.size)
+
+val timeTest = suite("time") {
+    val drift = 1 + 120e-6
+    fun line(k: Int) = k * 0.05 * RATE * drift
+    case("a steady output is followed to a hundredth of a millisecond, after 104 days of uptime") {
+        val e = errors(ClockMap(RATE), 2000, ::line, ::line)
+        near(0.0, e.maxOf { abs(it) }, 0.01, "worst ms")
+    }
+    case("noisy pairs: error at most 0.5 ms RMS (the M2 gate)") {
+        val r = Random(1); val map = ClockMap(RATE)
+        val e = errors(map, 4000, ::line) { line(it) + (r.nextDouble() - 0.5) * 1.2 * RATE / 1000 }
+        near(0.0, rms(e), 0.5, "RMS ms"); same(0, map.steps)
+    }
+    case("a step of the output is followed within 200 ms (the M2 gate)") {
+        for (ms in listOf(-29.9, 3.9, 5.2)) {
+            val map = ClockMap(RATE)
+            fun heard(k: Int) = line(k) + if (k >= 300) ms * RATE / 1000 else 0.0
+            val e = errors(map, 600, ::heard, ::heard).drop(300 - ClockMap.MIN_FIT)
+            same(3, e.indexOfFirst { abs(it) < 0.05 }, "pairs until right again after $ms ms")
+            near(0.0, e.drop(3).maxOf { abs(it) }, 0.05, "worst ms after"); same(1, map.steps); near(ms, map.lastStepMs, 0.05)
+        }
+    }
+    case("one or two wild pairs do not move the clock") {
+        val map = ClockMap(RATE)
+        val e = errors(map, 600, ::line) { k -> line(k) + if (k % 100 in 50..51) 900.0 else 0.0 }
+        near(0.0, e.maxOf { abs(it) }, 0.02, "worst ms"); same(0, map.steps)
+    }
+    case("a clock recorded on a real laptop: three steps followed, nothing else moves it") {
+        val f = File("../FeetOnFire-main/docs/measurements/2026-11-09-mac-m4-audio-trace.json")
+        if (!f.isFile) return@case println("        (recorded trace not found: skipped)")
+        val t = Json.parse(f.readBytes()).obj()["audioTrace"].obj()
+        val ms = t["perfMs"].list(); val s = t["contextSeconds"].list(); val map = ClockMap(RATE)
+        val e = ms.indices.mapNotNull { k ->
+            val ns = (ms[k].num() * 1e6).toLong(); val frame = s[k].num() * RATE
+            val x = if (map.fitted) (frame - map.frameAt(ns)) / RATE * 1000 else null
+            map.add(ns, frame); x
+        }
+        println("        recorded trace: ${map.steps} steps, ${e.count { abs(it) > 1.5 }} pairs over 1.5 ms, RMS of the rest %.3f ms".format(rms(e.filter { abs(it) <= 1.5 })))
+        same(3, map.steps); near(0.0, rms(e.filter { abs(it) <= 1.5 }), 0.5, "RMS ms")
+        same(true, e.count { abs(it) > 1.5 } <= 3 * ClockMap.STEP_PAIRS + 3, "pairs far off: ${e.count { abs(it) > 1.5 }}")
+    }
+    case("frame to time and back") {
+        val map = ClockMap(RATE); errors(map, 100, ::line, ::line)
+        near(123_456.0, map.frameAt(map.nsAt(123_456.0)), 0.001)
+    }
+    case("song clock: start, slow down, loop, stop") {
+        val c = SongClock(RATE)
+        near(0.0, c.at(5.0), 0.0)
+        c.change(1000, 10.0, 1.0); c.change(1000 + 48_000, 11.0, 0.5); c.change(1000 + 96_000, 8.0, 0.5); c.change(1000 + 144_000, 8.5, 0.0)
+        near(10.0, c.at(0.0), 0.0); near(10.5, c.at(25_000.0), 1e-9); near(11.25, c.at(73_000.0), 1e-9)
+        near(8.0, c.at(97_000.0), 1e-9, "just after the loop"); near(11.5, c.at(96_999.999), 1e-6, "just before the loop")
+        near(8.5, c.at(1e7), 0.0, "stopped")
+    }
+    case("song clock: readers never see half a change") {
+        val c = SongClock(RATE)
+        c.change(0, 0.0, 1.0)
+        var wrong = 0
+        val reader = Thread { repeat(100_000) { val v = c.at(1e12); if (abs(v - 1e12 / RATE) > 1e-3) wrong++ } }
+        reader.start()
+        var f = 0L
+        while (reader.isAlive) { f += 48; c.change(f, f / RATE.toDouble(), 1.0) }
+        reader.join(); same(0, wrong)
+    }
+}

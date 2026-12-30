@@ -1,0 +1,43 @@
+# FingersOnFire
+
+A guitar game for wide Android screens, made for playing real songs on a real guitar. The neck is a road towards
+you: frets across, strings one above the other, notes and chord shapes coming from the horizon to the fretboard at
+your edge. Plug in a Real Tone Cable and play.
+
+![Arcade, in the middle of a song](docs/arcade.png)
+
+- **Arcade**: pick a song and one of four levels, keep the energy up, earn stars, put three letters on the table.
+
+- **Practice** finds out *why* you miss, gives you one thing to do about it, raises the speed as you get it
+  right, and brings a piece back when you are about to forget it.
+- **Exploration** takes a song apart: every note explained, other places to play a phrase, the chord of the
+  moment and what fits over it. Or play freely and see what you are playing.
+- **In tune**: a song in another tuning is noticed before it starts. The game leads you there string by string, or
+  moves the song to fit your guitar.
+- **Yours**: songs, stages, characters, guitars and note shapes come from what your account owns. Any glTF 2.0
+  model can be one. Nothing is loaded from the device.
+- **Without a connection**: what you have opened is kept and plays again offline. All published content is fetched and
+  kept by [foc-cache](https://central.sonatype.com/artifact/io.github.haven-hvn/foc-cache).
+
+One song, Night Drive, comes with the game and needs no account.
+
+## Where things are
+
+| | |
+|---|---|
+| `core/` | The whole game in plain Kotlin, with no Android in it. Built and tested on any computer |
+| `app/` | The thin Android layer, a build of its own |
+| `tools/` | Offline Gradle, tests, and pictures of the running game |
+| `docs/` | The phases of the work, in order, then building and release |
+
+```
+./gradlew check                                    # the same, with the Gradle wrapper
+tools/gradle.sh check                              # everything that can be checked without the Android SDK
+tools/t.sh "game: "                                # tests by name
+tools/world.sh name 1600 900 "played,song_night-drive,play,20"   # a picture of the running game
+tools/film.sh name 20 90 played,song_night-drive,play            # counts flashes on drawn frames
+tools/flashes-all.sh arcade song_night-drive                     # the same through a whole song
+```
+
+`docs/6-BUILDING.md` says how to make the app; `docs/7-RELEASE.md` what is left before it can be published,
+**including everything that could not be tried without a device.**

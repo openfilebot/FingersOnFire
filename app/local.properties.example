@@ -1,0 +1,22 @@
+# Copy to local.properties. None of this belongs in version control.
+sdk.dir=/path/to/Android/sdk
+
+# WalletConnect project number, from its dashboard. Without it no wallet can be connected; the game still plays
+# the song that comes with it.
+wallet.projectId=
+
+# The library's index, and its key if it needs one. Empty uses the public one.
+index.url=
+index.apiKey=
+
+# A mail address for reports about published content. A store release needs one.
+report.address=
+
+# The unlock service. Empty uses the public one.
+unlock.canister=
+
+# Signing for release. Without these a release build is left unsigned.
+release.store=
+release.storePassword=
+release.key=
+release.keyPassword=

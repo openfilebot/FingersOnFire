@@ -1,0 +1,54 @@
+Whose work this is built on
+
+quickRS
+How songs in the feedpak format are read, and several rules for hearing a guitar, follow quickRS.
+
+Rocksmith Audio Bridge
+What is known about the Real Tone Cable, and the rule of comparing the sound after a pluck with the sound before it, come from Rocksmith Audio Bridge.
+
+FeetOnFire
+The way the sound clock is followed, and how owned content is found and unlocked, follow FeetOnFire.
+
+Published research and standards
+Which notes belong to which key: listening tests by Carol Krumhansl and Edward Kessler (1982). Flashes: WCAG 2.3.1. Models: glTF 2.0 by the Khronos Group.
+
+Kotlin
+The game is written in Kotlin and includes its standard library, copyright JetBrains s.r.o. and Kotlin contributors, under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
+Libraries
+The app includes foc-cache by Haven, and with it OkHttp and Okio by Square, kotlinx.coroutines and kotlinx.serialization by JetBrains, and AndroidX libraries by Google, all under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+It is built with desugar_jdk_libs, under the GNU General Public License 2.0 with the Classpath Exception.
+
+The library that opens sealed content is built from Haven's haven_vetkeys, with ic-vetkeys by DFINITY and other Rust libraries, each under its own licence.
+
+Music
+Night Drive was written for this game. Songs that you own belong to those who made them.
+
+Names
+Rocksmith and Real Tone Cable are trademarks of Ubisoft Entertainment. This game is not made, checked or approved by Ubisoft.
+
+Licence of quickRS
+
+MIT License
+
+Copyright (c) 2026 arpan2711
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Licence of Rocksmith Audio Bridge
+
+MIT License
+
+Copyright (c) 2026 Cheesewizard
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+This licence covers the RSModsPlus / Rocksmith Audio Bridge additions made by Cheesewizard. It does not cover code from upstream RSMods or from third parties; see NOTICE.

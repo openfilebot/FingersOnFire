@@ -1,0 +1,27 @@
+In short
+The game has no accounts of its own, no advertising, no statistics and no tracking. Your guitar is never recorded and never sent anywhere.
+
+The microphone
+The game listens to your guitar through the cable, or through the microphone if there is no cable. It listens only while a song, the free-playing screen, the tuner or the cable setup is open, and Android shows its microphone sign during that time.
+The sound is worked on in memory, as it comes in, on this device. While you practise, up to the last minute is kept in memory so that you can hear your last pass again. While you play freely, the notes of the last half minute are kept, not their sound. All of it is gone when you leave that screen. None of it is written down or sent.
+You can refuse the microphone. The game then works with the keys.
+
+What is kept on this device
+Your settings, your scores and what you have learned, the results of the cable setup, which gear you wear, and, if you connected a wallet, the key of that connection. They are in the app's own private storage and are left out of backups. So that they play without a connection, the app also keeps what you have opened, the list of what is published, which of it your account held when last asked, and the keys that open your sealed content. Sealed content is kept sealed, and the keys are locked with your device's keystore.
+
+What is sent, and to whom
+Without a wallet: the game asks a public index what has been published for it, and fetches what you open from storage providers and public gateways, and may ask a public content router who has it.
+With a wallet: your account's public address is also sent to public servers of the networks concerned, to read whether it holds what a song or an item asks for. When you open something sealed, your address and a signature you give in your wallet are sent to the unlock service. Messages to your wallet go through a relay, which cannot read them.
+All of these can see your device's internet address, as every server can. They are run by others and have their own rules. All connections are encrypted.
+The game asks your wallet only for its address and for signatures that open sealed content. It cannot ask for payments.
+
+Your choices
+Settings, Erase: removes all scores and progress.
+Account, Disconnect: ends the wallet's connection and drops everything of that account from the game, including its keys and what it was known to hold. Fetched copies stay on the device until the space is needed or the app is removed; sealed ones cannot be opened without the keys.
+Uninstalling removes everything.
+
+Children
+The game collects nothing about anyone, whatever their age. Content that others publish is not made by the makers of this game.
+
+Changes and contact
+If this text changes, the new one comes with the app's update. Questions go to the address on the app's store page.
