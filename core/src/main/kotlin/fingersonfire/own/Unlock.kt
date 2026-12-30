@@ -96,10 +96,10 @@ class Unlocker(
         val fields = linkedMapOf<String, Any>("chain" to Candid.Choice(r.chain.wire), "tokenAddress" to r.token, "threshold" to r.threshold, "evmAddress" to who, "transportPublicKey" to public, "nonce" to nonce, "signature" to signature, "eip712ChainId" to BigInteger.valueOf(r.chain.id), "eip712VerifyingContract" to NOBODY)
         if (r.kind == 1) fields["cid"] = r.cid else fields["epoch"] = r.epoch
         if (r.target != null) { fields["marketCapTarget"] = r.target; fields["oracleAddress"] = r.oracle }
-        val answer = Candid.read(call(if (r.kind == 1) "requestDecryptionKey" else "requestDecryptionKeyV${r.kind}", Candid.write(listOf(fields)))).firstOrNull() as? Candid.Chosen ?: throw odd()
+        val answer = Candid.read(call(if (r.kind == 1) "requestDecryptionKey" else "requestDecryptionKeyV${r.kind}", Candid.write(listOf(fields)))).firstOrNull() as? Candid.Chosen ?: throw odd("it is not a yes or a no")
         if (answer.tag != Candid.tag("ok")) throw FormatException(why(answer.value))
-        val got = answer.value as? Map<*, *> ?: throw odd()
-        return Opened(got[Candid.tag("encrypted_key")] as? ByteArray ?: throw odd(), secret, got[Candid.tag("verification_key")] as? ByteArray ?: throw odd())
+        val got = answer.value as? Map<*, *> ?: throw odd("a yes with nothing in it")
+        return Opened(got[Candid.tag("encrypted_key")] as? ByteArray ?: throw odd("no key in it"), secret, got[Candid.tag("verification_key")] as? ByteArray ?: throw odd("no checking key in it"))
     }
 
     /** For something that opens once a token's market has grown: asked first, so that nobody signs in vain. */
@@ -148,7 +148,8 @@ class Unlocker(
         val r = try { net.send("$host/$path", byteArrayOf(0xD9.toByte(), 0xD9.toByte(), 0xF7.toByte()) + cbor(mapOf("content" to content)), mapOf("Content-Type" to "application/cbor"), 1 shl 20) } catch (e: IOException) { throw FormatException("The unlock service could not be reached.") }
         if (r.status == 202 && r.body.isEmpty()) return emptyMap<Any, Any>()
         if (r.status !in 200..299) throw FormatException("The unlock service could not be reached (${r.status}).")
-        return bare(try { Cbor(r.body).read() } catch (e: FormatException) { throw odd() }) as? Map<*, *> ?: throw odd()
+        val got = "${path.substringAfterLast('/')}: HTTP ${r.status}, ${r.body.size} bytes"
+        return bare(try { Cbor(r.body).read() } catch (e: FormatException) { throw odd(got) }) as? Map<*, *> ?: throw odd(got)
     }
 
     /** The reply inside a certificate, or null while there is none yet. */
@@ -156,17 +157,17 @@ class Unlocker(
         if (answer["status"] == "non_replicated_rejection") throw FormatException("The unlock service refused the request (${answer["reject_message"].toString().take(120)}).")
         val sealed = answer["certificate"] as? ByteArray ?: return null
         // A certificate's tree has two steps for each fork, and many forks.
-        val tree = (bare(Cbor(sealed, deep = 200).read()) as? Map<*, *>)?.get("tree") ?: throw odd()
+        val tree = (bare(Cbor(sealed, deep = 200).read()) as? Map<*, *>)?.get("tree") ?: throw odd("a certificate with no tree")
         fun at(leaf: String) = find(tree, listOf("request_status".toByteArray(), id, leaf.toByteArray()))
         return when (at("status")?.let { String(it) }) {
-            "replied" -> at("reply") ?: throw odd()
+            "replied" -> at("reply") ?: throw odd("answered, but the answer is missing")
             "rejected" -> throw FormatException("The unlock service refused the request (${at("reject_message")?.let { String(it) }?.take(120) ?: "no reason given"}).")
             "done" -> throw FormatException("The unlock service's answer came too late. Try again.")
             else -> null
         }
     }
 
-    private fun odd() = FormatException("The unlock service's answer could not be read.")
+    private fun odd(what: String) = FormatException("The unlock service's answer could not be read ($what).")
 
     internal companion object {
         private const val SAVED = "keys"
@@ -296,7 +297,7 @@ internal object Candid {
         private var at = 0
         private class Type(val kind: Int, val inner: Int = 0, val fields: List<Pair<Long, Int>> = emptyList())
         private val types = ArrayList<Type>()
-        private fun bad(): Nothing = throw FormatException("The unlock service's answer could not be read.")
+        private fun bad(): Nothing = throw FormatException("The unlock service's answer could not be read (reply of ${b.size} bytes, at byte $at).")
         private fun byte(): Int { if (at >= b.size) bad(); return b[at++].toInt() and 255 }
         private fun big(): BigInteger { var v = BigInteger.ZERO; var s = 0; while (true) { val x = byte(); v = v or BigInteger.valueOf((x and 127).toLong()).shiftLeft(s); s += 7; if (x and 128 == 0) return v; if (s > 700) bad() } }
         private fun count(most: Int = 1 shl 20): Int { val v = big(); if (v.bitLength() > 31 || v.toInt() > most) bad(); return v.toInt() }
