@@ -112,6 +112,8 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
 
     /** The colours in use: the stage's own when it brings some. */
     val look = gear.look.let { Look(it.name, it.a, it.b, it.c, strings, it.sky) }
+    private val momentPaint = Paint(look.c, look.a, look.b, look.c)
+    private val stringPaints = arrayOfNulls<Paint>(look.strings.size)
 
     protected val font = StrokeFont()
     protected val fontPic = g.texture(StrokeFont.SIZE, StrokeFont.SIZE, font.pixels, single = true)
@@ -148,6 +150,7 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
     protected val under = Batch(intArrayOf(4, 4, 4, 4), 1500)
     protected val over = Batch(intArrayOf(4, 4, 4, 4), 1500)
     protected val sprays = Batch(intArrayOf(4, 4, 4, 4), 4000)
+    private val roadBatches = arrayOf(stringBatch, trailBatch, signBatch, under, over, sprays)
     internal val guard by lazy { FlashMap().also { m ->
         // The same shape as in the shader that lays the effects over the picture.
         fun smooth(a: Float, b: Float, x: Float) = ((x - a) / (b - a)).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
@@ -160,8 +163,13 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
     protected val music = Music()
     protected val shake = FloatArray(6)
     protected val lit = FloatArray(6)
+    private val aspect = width.toFloat() / height
+    private val eye = floatArrayOf(0f, 5.7f, -10.9f)
+    private val camera = Mat4.times(Mat4.perspective(50f, aspect, 0.3f, 90f),
+        Mat4.look(eye[0], eye[1], eye[2], 0f, 0.35f, 8f))
+    // Picking treats the zero matrix as "not drawn yet".
     protected var vp = FloatArray(16)
-    protected val eye = floatArrayOf(0f, 5.7f, -10.9f)
+        private set
 
     /** The effects in use, and how much of them: 1 is all, less is calmer. */
     var effects = BuiltIn.all
@@ -215,9 +223,8 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
     /** Draws the world into [world]. [now] is the song time to show, [time] runs on regardless. */
     fun draw(world: Int, now: Double, time: Double, show: Show, profile: FrameProfile? = null) {
         val start = if (profile != null) System.nanoTime() else 0L
-        val aspect = width.toFloat() / height
-        vp = Mat4.times(Mat4.perspective(50f, aspect, 0.3f, 90f), Mat4.look(eye[0], eye[1], eye[2], 0f, 0.35f, 8f))
-        for (b in listOf(stringBatch, trailBatch, signBatch, under, over, sprays)) b.clear()
+        vp = camera
+        for (b in roadBatches) b.clear()
         for (b in batches) b.clear()
         guard.clear()
         shake.fill(0f)
@@ -397,7 +404,7 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         val power = when (grade) { Grade.BLAZING -> 1f; Grade.GREAT -> 0.8f; Grade.GOOD -> 0.6f; else -> 0.4f }
         shake[l] = max(shake[l], exp(-t * 6))
         lit[l] = max(lit[l], exp(-t * 7) * power)
-        val paint = paint(c)
+        val paint = paint(n, c)
         val turn = seed + l
         val name = show1 ?: when (grade) { Grade.BLAZING -> BEST[turn % BEST.size]; Grade.GREAT -> FINE[turn % FINE.size]; else -> PLAIN[turn % PLAIN.size] }
         effects[name]?.draw(spray, px(n), line, t, turn, paint, power, amount, reach, py(n))
@@ -421,30 +428,35 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
     }
 
     /** A held note is let go when it ends. */
-    protected fun release(n: Note, c: FloatArray, t: Float, seed: Int) { effects["release"]?.draw(spray, px(n), line, t, seed, paint(c), 1f, amount, reach, py(n)) }
+    protected fun release(n: Note, c: FloatArray, t: Float, seed: Int) { effects["release"]?.draw(spray, px(n), line, t, seed, paint(n, c), 1f, amount, reach, py(n)) }
 
     /** How much of a note is left once it is past. */
     protected fun fade(z: Float) = if (z < line) max(0f, 1 + (z - line) / 2.4f) else 1f
 
-    protected fun paint(c: FloatArray) = Paint(c, look.a, look.b, look.c)
+    private fun paint(n: Note, c: FloatArray): Paint {
+        // Paint reads live RGB values. Only replacing the array needs a new wrapper.
+        val cached = stringPaints[n.string]
+        if (cached != null && cached.string === c) return cached
+        return Paint(c, look.a, look.b, look.c).also { stringPaints[n.string] = it }
+    }
 
     protected fun burstHeld(n: Note, c: FloatArray, now: Double, seed: Int) {
         if (show1 != null) return
-        effects[HELD[seed % HELD.size]]?.keep(spray, px(n), line, now, 0.4f, seed, paint(c), 1f, amount, reach, py(n))
-        if (n.bend > 0) effects["ribbon-fire"]?.keep(spray, px(n), line, now, 0.4f, seed, paint(c), 1f, amount, reach, py(n))
+        effects[HELD[seed % HELD.size]]?.keep(spray, px(n), line, now, 0.4f, seed, paint(n, c), 1f, amount, reach, py(n))
+        if (n.bend > 0) effects["ribbon-fire"]?.keep(spray, px(n), line, now, 0.4f, seed, paint(n, c), 1f, amount, reach, py(n))
     }
 
     /** A slip is shown small and low, and is over before the next note matters. */
     protected fun lost(n: Note, c: FloatArray, t: Float, seed: Int) {
         if (show1 != null) return
-        effects["sag"]?.draw(spray, px(n), line, t, seed, paint(c), 1f, 1f, reach / 2.1f, py(n))
-        effects[LOST[seed % LOST.size]]?.draw(spray, px(n), line, t, seed, paint(c), 1f, 1f, reach / 2.1f, py(n))
+        effects["sag"]?.draw(spray, px(n), line, t, seed, paint(n, c), 1f, 1f, reach / 2.1f, py(n))
+        effects[LOST[seed % LOST.size]]?.draw(spray, px(n), line, t, seed, paint(n, c), 1f, 1f, reach / 2.1f, py(n))
     }
 
     /** What the streak, overdrive, the song and its end add, apart from single notes. */
     protected fun moments(now: Double, time: Double, show: Show) {
         if (show1 != null) return
-        val p = paint(look.c)
+        val p = momentPaint
         fun once(name: String, at: Double, x: Float = 0f, z: Float = 0f, reach: Float = this.reach) { effects[name]?.draw(spray, x, z + line, ((now - at) / show.speed).toFloat(), (at * 100).toInt(), p, 1f, amount, reach) }
         fun on(name: String, x: Float = 0f, z: Float = 0f, every: Float = 1f, seed: Int = 0, reach: Float = this.reach) { effects[name]?.keep(spray, x, z + line, time, every, seed, p, 1f, amount, reach) }
 

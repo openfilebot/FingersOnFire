@@ -33,6 +33,29 @@ val uiTest = suite("ui") {
     fun ui() = Ui(Recorder(1600, 900), AwtWriter)
     fun home(u: Ui, w: Int = 1600, h: Int = 900, size: Float = 1f): Ask? { u.begin(w, h, size); return Home().draw(u, SONGS, TODAY, null, "Real Tone Cable ready", null).also { u.end() } }
     fun Seen.middle() = box.x + box.w / 2 to box.y + box.h / 2
+    case("hidden play bar keeps chart input, back and side controls active") {
+        val u = ui()
+        val chart = Box(100f, 10f, 800f, 60f)
+        val s = Standing("Test", true, 1.0, passes = listOf(0.9 to 1.0), canHearBack = true)
+        fun frame(shown: Float): Turn? {
+            u.begin(1600, 900)
+            return PlayBar().draw(u, s, shown, chart).also { u.end() }
+        }
+        frame(1f)
+        check(u.seen.any { it.id == "pause" })
+        frame(0.01f)
+        check(u.seen.none { it.id == "pause" })
+        check(u.seen.any { it.id == "chart" })
+        val (x, y) = u.seen.first { it.id == "hear back" }.middle()
+        u.press(x, y); frame(0f); u.release(x, y)
+        same(Turn.HearBack, frame(0f))
+        u.press(500f, 40f); frame(0f); u.release(500f, 40f)
+        check(frame(0f) is Turn.Jump)
+        u.key(Go.BACK)
+        same(Turn.Leave, frame(0f))
+        frame(1f)
+        check(u.seen.any { it.id == "pause" })
+    }
     case("a thing is pressed by mouse or finger only when pressed and let go on it") {
         val u = ui(); home(u); val s = u.seen.first { it.id == "song b" }.middle()
         u.press(s.first, s.second); same(null, home(u)); u.release(s.first, s.second); same("b", (home(u) as Ask.Song).id); same(null, home(u), "once only")

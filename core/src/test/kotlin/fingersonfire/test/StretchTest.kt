@@ -98,8 +98,10 @@ val stretchTest = suite("stretch") {
             val fft = Fft(n)
             val widths = listOf(1, n / 2, n / 2 + 1, n) +
                 listOf(22050, 44100, 48000, 96000).map { min(n / 2, 6000 * n / it + 2) }
-            for (width in widths) repeat(4) { pass ->
+            for (width in widths) repeat(6) { pass ->
                 val samples = FloatArray(n) { random.nextFloat() - 0.5f }
+                if (pass == 4) samples.fill(0f)
+                if (pass == 5) for (i in samples.indices) samples[i] = if (i < n / 2) 0f else -0f
                 val window = FloatArray(n) { random.nextFloat() }
                 val start = when (pass) { 0 -> 0; 1 -> n - 1; else -> random.nextInt(n) }
                 val x = FloatArray(n); val y = FloatArray(n)

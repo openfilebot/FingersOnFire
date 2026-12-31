@@ -37,6 +37,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
     private val wires = Batch(intArrayOf(4, 4), 6)
     private val front = Batch(intArrayOf(4, 4, 4, 4), 400)
     private val figures = Batch(intArrayOf(4, 4, 4, 4), 300)
+    private val fretBatches = arrayOf(frames, window, wires, front, figures)
     private val tint = FloatArray(18).also { t -> for (s in 0..5) look.strings[s].copyInto(t, s * 3) }
     private val glow = FloatArray(6)
     private val rows = FloatArray(6) { row(it) }
@@ -113,7 +114,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
 
     // ---- what is on it
     override fun fill(now: Double, show: Show) {
-        for (b in listOf(frames, window, wires, front, figures)) b.clear()
+        for (b in fretBatches) b.clear()
         aim(now)
         val seconds = far / pace
         val here = hand(now)

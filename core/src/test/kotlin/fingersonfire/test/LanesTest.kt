@@ -1,10 +1,81 @@
 package fingersonfire.test
 
 import fingersonfire.chart.*
+import fingersonfire.gfx.Mat4
 import fingersonfire.rules.Grade
 import fingersonfire.scene.*
 
 val lanesTest = suite("lanes") {
+    case("lane effects follow replaced and edited string colours identically") {
+        val notes = List(6) { Note(it, 3, 0.8) }
+        val part = Part(PartInfo("test", "palette", false, emptyList(), 0, "", null), 4.0,
+            listOf(Strike(1.0, notes)), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        fun draw(replace: Boolean, change: Boolean): List<Long> {
+            var hash = 0L
+            val g = object : Blind() {
+                override fun drawMany(mesh: Int, layout: IntArray, data: FloatArray, count: Int) {
+                    super.drawMany(mesh, layout, data, count)
+                    for (i in 0 until count * layout.sum()) hash = hash * 1000003L + data[i].toRawBits()
+                }
+            }
+            val palette = Array(6) { Look.CLASSIC[it].clone() }
+            val road = LaneRoad(g, part, 1600, 900, Gear(g, Worn(), PICTURES, Look.STORM), palette)
+            road.plain = true
+            val show = Show(1)
+            show.grades[0] = Grade.GREAT
+            show.at[0] = 1.0
+            return List(6) { frame ->
+                if (change && frame == 2) for (i in palette.indices) {
+                    val colour = floatArrayOf(0.1f * i, 0.4f, 0.2f)
+                    if (replace) palette[i] = colour else colour.copyInto(palette[i])
+                }
+                hash = 0
+                road.draw(0, 1.0 + frame * 0.05, frame * 0.05, show)
+                hash
+            }
+        }
+        val edited = draw(false, true)
+        check(edited != draw(false, false))
+        same(edited, draw(true, true))
+    }
+    case("highway camera follows viewport and picking starts only after draw") {
+        val part = Part(PartInfo("test", "camera", false, emptyList(), 0, "", null), 4.0,
+            listOf(Strike(1.0, listOf(Note(0, 3, 0.2)))), listOf(Hand(0.0, 4.0, 3, 4)),
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        for (width in listOf(1200, 1600)) {
+            val expected = Mat4.times(Mat4.perspective(50f, width / 900f, 0.3f, 90f),
+                Mat4.look(0f, 5.7f, -10.9f, 0f, 0.35f, 8f))
+            var uploads = 0
+            val g = object : Blind() {
+                override fun matrix(name: String, m: FloatArray) {
+                    super.matrix(name, m)
+                    if (name == "uVP") {
+                        check(expected.contentEquals(m))
+                        uploads++
+                    }
+                }
+            }
+            val gear = Gear(g, Worn(), PICTURES, Look.STORM)
+            for (road in listOf(FretRoad(g, part, width, 900, gear, Look.CLASSIC),
+                    LaneRoad(g, part, width, 900, gear, Look.CLASSIC))) {
+                road.plain = true
+                fun hits() = buildSet {
+                    for (y in 400 until 900 step 6) for (x in 0 until width step 20) {
+                        val string = road.ring(x.toFloat(), y.toFloat())
+                        if (string >= 0) add(string)
+                    }
+                }
+                check(hits().isEmpty())
+                repeat(2) {
+                    uploads = 0
+                    road.leftHanded = it == 1
+                    road.draw(0, it.toDouble(), it.toDouble(), Show(1))
+                    check(uploads > 0)
+                    same((0..5).toSet(), hits())
+                }
+            }
+        }
+    }
     case("dense fretboard keeps open strings, chord bounds and first-seen label order") {
         val strikes = List(1200) { k ->
             val notes = when (k % 5) {

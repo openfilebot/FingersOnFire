@@ -76,6 +76,10 @@ class PlayBar {
             ui.nudge("chart").let { if (it != 0) turn = Turn.Piece(it) }
         }
 
+        // Only the sound panel needs the sliding bar's top when its controls are hidden.
+        val visible = shown > 0.01f
+        if (!visible && s.levels == null) return beside(ui, s, ui.height) ?: turn
+
         // ---- the bar: one row, or two in a narrow window or with large text
         val h = 50 * u
         val items = ArrayList<Item>()
@@ -109,7 +113,7 @@ class PlayBar {
         for (i in items) { val w = (i.wide + 8) * u; if (used + w > room && rows.last().isNotEmpty()) { rows += ArrayList<Item>(); used = 0f }; rows.last() += i; used += w }
         val high = rows.size * (h + 8 * u) + 16 * u
         val top = ui.height - (high + 14 * u) * shown
-        if (shown > 0.01f) {
+        if (visible) {
             ui.panel(Box(24 * u, top, ui.width - 48 * u, high), Colours.INK, 0.86f, corner = 16f, edge = 0.35f)
             rows.forEachIndexed { r, row ->
                 // What is left of a row lies before its last thing, which so keeps to the edge.
@@ -119,7 +123,12 @@ class PlayBar {
             }
         }
 
-        // ---- beside the road
+        return beside(ui, s, top) ?: turn
+    }
+
+    private fun beside(ui: Ui, s: Standing, top: Float): Turn? {
+        val u = ui.unit
+        var turn: Turn? = null
         if (s.levels != null) sound(ui, s, top)?.let { turn = it }
         else if (s.passes.isNotEmpty() && !s.exploring) {
             val some = s.passes.takeLast(12)

@@ -30,7 +30,17 @@ class Fft(val size: Int) {
             re[swap[i]] = v * window[i]
         }
         im.fill(0f)
-        stages(re, im, -1f, bins)
+        // The first butterfly has real inputs and twiddle (1, -0).
+        // Adding +0 preserves the full transform's treatment of a negative zero.
+        var i = 0
+        while (i < size) {
+            val a = re[i]
+            val b = re[i + 1] + 0f
+            re[i] = a + b
+            re[i + 1] = a - b
+            i += 2
+        }
+        stages(re, im, -1f, bins, 2)
         return energy
     }
 
@@ -49,13 +59,13 @@ class Fft(val size: Int) {
                 val b = im[i]; im[i] = im[j]; im[j] = b
             }
         }
-        stages(re, im, sign, size)
+        stages(re, im, sign, size, 1)
     }
 
     // Later stages combine equal offsets from two groups. Once half >= bins,
     // no offset >= bins can feed the requested prefix.
-    private fun stages(re: FloatArray, im: FloatArray, sign: Float, bins: Int) {
-        var half = 1
+    private fun stages(re: FloatArray, im: FloatArray, sign: Float, bins: Int, firstHalf: Int) {
+        var half = firstHalf
         while (half < size) {
             val stride = size / (2 * half)
             val width = minOf(half, bins)
