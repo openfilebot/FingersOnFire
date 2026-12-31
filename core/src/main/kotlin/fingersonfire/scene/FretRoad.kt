@@ -130,9 +130,11 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             for (f in h.fret until h.fret + h.width - 1) along(wire(f), a, b, look.b, 0.30f, 0.02f)
         }
         // Bars and beats across it, with the frets of the hand written on each bar.
-        for (b in this.part.beats) {
+        val firstBeat = this.part.beats.firstMatching { line + ((it.time - now) * pace).toFloat() >= line }
+        for (i in firstBeat until this.part.beats.size) {
+            val b = this.part.beats[i]
             val z = line + ((b.time - now) * pace).toFloat()
-            if (z < line || z > far) continue
+            if (z > far) break
             under.light(0f, 0.014f, z, 5, look.b, if (b.bar >= 0) 0.40f else 0.12f, half * 0.95f, if (b.bar >= 0) 0.05f else 0.03f)
             // Not where a chord stands: it carries its own.
             if (b.bar >= 0 && z > line + 2f && this.part.strikes.binarySearchBy(b.time - 0.08) { it.time }.let { val k = if (it < 0) -it - 1 else it; this.part.strikes.getOrNull(k)?.let { s -> s.time < b.time + 0.08 && s.notes.size > 1 } != true }) { val h = hand(b.time); for (f in h.fret until h.fret + h.width) sign("$f", fret(f), 0.05f, z - 0.42f, 0.42f, 0.75f, 0.80f, 1f, 0.42f, 0.35f) }

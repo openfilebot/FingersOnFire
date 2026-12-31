@@ -72,19 +72,20 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
         val seconds = far / pace
 
         // Bars and beats across the road.
-        for (b in part.beats) {
+        val firstBeat = part.beats.firstMatching { ((it.time - now) * pace).toFloat() >= 0f }
+        for (i in firstBeat until part.beats.size) {
+            val b = part.beats[i]
             val z = ((b.time - now) * pace).toFloat()
-            if (z < 0 || z > far) continue
+            if (z > far) break
             under.light(0f, 0.01f, z, 5, look.b, if (b.bar >= 0) 0.42f else 0.13f, HALF * 0.97f, if (b.bar >= 0) 0.06f else 0.035f)
         }
 
         val hand = part.hands.lastOrNull { it.start <= now + 0.05 } ?: part.hands.firstOrNull()
         val low = max(1, (hand?.fret ?: 1).let { if ((hand?.width ?: 4) >= ROWS) it else it })
         val first = part.strikes.binarySearchBy(now - 1.2) { it.time }.let { if (it < 0) -it - 1 else it }
-        for (k in part.strikes.indices.drop(max(0, first - 3)).reversed()) {
-            val s = part.strikes[k]
-            if (s.time > now + seconds) continue
-            strike(k, s, now, show, low)
+        val end = part.strikes.firstMatching { it.time > now + seconds }
+        for (k in end - 1 downTo max(0, first - 3)) {
+            strike(k, part.strikes[k], now, show, low)
         }
         plates(now)
         board(now, low, show)
@@ -158,9 +159,17 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
     private fun plates(now: Double) {
         over.light(0f, 0.06f, 0f, 5, look.c, 0.9f, HALF * 0.98f, 0.05f)
         under.light(0f, 0.02f, 0f, 4, look.c, 0.30f, HALF * 1.5f, 0.9f, 0f)
+        val first = part.strikes.firstMatching { it.time > now - 0.05 }
         for (l in 0 until 6) {
-            val next = part.strikes.firstOrNull { s -> s.time > now - 0.05 && s.time < now + 0.6 && s.notes.any { it.string == l } }
-            val near = next?.let { exp(-abs(it.time - now) * 5).toFloat() } ?: 0f
+            var near = 0f
+            for (i in first until part.strikes.size) {
+                val s = part.strikes[i]
+                if (s.time >= now + 0.6) break
+                if (s.notes.any { it.string == l }) {
+                    near = exp(-abs(s.time - now) * 5).toFloat()
+                    break
+                }
+            }
             if (plate != null) { val c = look.strings[l]; if (batches[6].next()) batches[6].put(x(l), 0.0f, 0f, 0.62f + near * 0.06f).put(c[0], c[1], c[2], 0.1f + near).put(0.14f, 0.56f, 1f, 0f) }
             over.light(x(l), 0.08f, 0f, 1, look.strings[l], (0.55f + near * 0.9f) * if (plate != null) 0.4f else 1f, 0.60f + near * 0.06f, 0.50f + near * 0.06f, 0f, 0.09f)
             under.light(x(l), 0.03f, 0f, 0, look.strings[l], 0.22f + near * 0.15f, 0.7f, 0.6f)
@@ -179,8 +188,9 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
         under.light(0f, 0.03f, BOARD + ROW / 2, 5, look.b, 0.30f, HALF * 0.97f, 0.03f)
         var shown = 0
         var last = -1.0
-        for ((at, s) in part.strikes.withIndex()) {
-            if (s.time < now - 0.12) continue
+        val first = part.strikes.firstMatching { it.time >= now - 0.12 }
+        for (at in first until part.strikes.size) {
+            val s = part.strikes[at]
             if (s.time > now + 1.6 || shown >= 3) break
             if (s.time != last) shown++
             last = s.time

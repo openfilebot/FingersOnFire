@@ -12,6 +12,7 @@ import fingersonfire.chart.Part
 import fingersonfire.chart.Strike
 import fingersonfire.chart.Tech
 import fingersonfire.fx.*
+import fingersonfire.game.FrameProfile
 import fingersonfire.gfx.*
 import fingersonfire.model.*
 import fingersonfire.rules.Grade
@@ -20,7 +21,7 @@ import fingersonfire.rules.Grade
 class Show(strikes: Int) {
     val grades = arrayOfNulls<Grade>(strikes)
     /** Song time at which each strike was settled. */
-    val at = DoubleArray(strikes)
+    val at = JudgementTimes(strikes)
     var streak = 0
     var score = 0L
     var speed = 1.0
@@ -200,8 +201,20 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
     var still = false
     var calm = false
 
+    /** First true in a sorted chart, or size. Unlike binarySearch, includes all ties at the boundary. */
+    protected inline fun <T> List<T>.firstMatching(matches: (T) -> Boolean): Int {
+        var lo = 0
+        var hi = size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (matches(this[mid])) hi = mid else lo = mid + 1
+        }
+        return lo
+    }
+
     /** Draws the world into [world]. [now] is the song time to show, [time] runs on regardless. */
-    fun draw(world: Int, now: Double, time: Double, show: Show) {
+    fun draw(world: Int, now: Double, time: Double, show: Show, profile: FrameProfile? = null) {
+        val start = if (profile != null) System.nanoTime() else 0L
         val aspect = width.toFloat() / height
         vp = Mat4.times(Mat4.perspective(50f, aspect, 0.3f, 90f), Mat4.look(eye[0], eye[1], eye[2], 0f, 0.35f, 8f))
         for (b in listOf(stringBatch, trailBatch, signBatch, under, over, sprays)) b.clear()
@@ -216,6 +229,7 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         let = guard.allow(time)
         val beat = if (calm || still) 0f else pulse(now) * let
         val steady = if (still) 0.0 else time
+        profile?.prepared(System.nanoTime() - start)
         if (!plain) {
             g.state(Blend.NONE)
             g.use(sky)
@@ -355,7 +369,7 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
 
     /** 1 on a beat, falling to 0 before the next; stronger on the first of a bar. */
     protected fun pulse(now: Double): Float {
-        val k = part.beats.indexOfLast { it.time <= now }
+        val k = part.beats.firstMatching { it.time > now } - 1
         if (k < 0) return 0f
         return exp(-(now - part.beats[k].time) * 7).toFloat() * if (part.beats[k].bar >= 0) 1f else 0.55f
     }
@@ -435,13 +449,16 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         fun on(name: String, x: Float = 0f, z: Float = 0f, every: Float = 1f, seed: Int = 0, reach: Float = this.reach) { effects[name]?.keep(spray, x, z + line, time, every, seed, p, 1f, amount, reach) }
 
         // Chords: one more effect at their middle.
-        for (k in part.strikes.indices) {
-            val s = part.strikes[k]
-            if (s.time > now) break
-            if (s.notes.size > 1 && now - show.at[k] < 1.2 && show.grades[k].let { it != null && it.points > 0 })
-                effects[CHORD[(k / 2) % CHORD.size]]?.draw(spray, (px(s.notes.first()) + px(s.notes.last())) / 2, line, ((now - show.at[k]) / show.speed).toFloat(), k, p, if (s.repeat) 0.6f else 1f, amount, (1f + 0.18f * s.notes.size) * reach / 2.1f)
+        val past = part.strikes.firstMatching { it.time > now }
+        show.at.recent(past, now) { k ->
+            if (show.grades[k].let { it != null && it.points > 0 }) {
+                val s = part.strikes[k]
+                if (s.notes.size > 1)
+                    effects[CHORD[(k / 2) % CHORD.size]]?.draw(spray, (px(s.notes.first()) + px(s.notes.last())) / 2, line, ((now - show.at[k]) / show.speed).toFloat(), k, p, if (s.repeat) 0.6f else 1f, amount, (1f + 0.18f * s.notes.size) * reach / 2.1f)
+            }
         }
-        part.beats.lastOrNull { it.time <= now }?.let { once(if (it.bar >= 0) "bar" else "beat", it.time) }
+        val beat = part.beats.getOrNull(part.beats.firstMatching { it.time > now } - 1)
+        beat?.let { once(if (it.bar >= 0) "bar" else "beat", it.time) }
 
         val run = show.streak
         val side = half + 0.2f
@@ -454,10 +471,22 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         if (run >= 90) on("aurora", z = 24f, every = 1.2f)
         if (run >= 100) on("blaze", every = 0.8f)
         // Half of the last ten missed: a warning along the edges, away from the notes.
-        val lately = part.strikes.indices.filter { part.strikes[it].time in now - 8..now && show.grades[it].let { g -> g != null && g != Grade.UNHEARD } }.takeLast(10)
-        if (lately.size == 10 && lately.count { show.grades[it]!!.points == 0 } >= 5) for (s in intArrayOf(-1, 1)) on("red-edge", s * side, 1f, 0.6f, s + 11)
-        val hundred = part.strikes.indices.lastOrNull { part.strikes[it].time <= now && show.grades[it] != null }
-        if (hundred != null && run > 0 && run % 50 == 0) once("confetti", show.at[hundred], z = 4f)
+        var heard = 0
+        var missed = 0
+        for (k in past - 1 downTo 0) {
+            if (part.strikes[k].time < now - 8) break
+            val grade = show.grades[k] ?: continue
+            if (grade == Grade.UNHEARD) continue
+            if (grade.points == 0) missed++
+            if (++heard == 10) break
+        }
+        if (heard == 10 && missed >= 5) for (s in intArrayOf(-1, 1)) on("red-edge", s * side, 1f, 0.6f, s + 11)
+        if (run > 0 && run % 50 == 0) {
+            for (k in past - 1 downTo 0) if (show.grades[k] != null) {
+                once("confetti", show.at[k], z = 4f)
+                break
+            }
+        }
 
         once("ignition", show.driveAt)
         if (show.driving) {
@@ -465,7 +494,7 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
             for (s in intArrayOf(-1, 1)) on("cage", s * 0.6f, 5f, 0.5f, s + 2)
             on("time-ripple", every = 0.9f)
             on("warp", z = 8f, every = 0.6f)
-            part.beats.lastOrNull { it.time <= now }?.let { once("roar", it.time) }
+            beat?.let { once("roar", it.time) }
         }
         once("cool-down", show.driveEnd)
 
@@ -475,8 +504,8 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
             if (run >= 10) once("crowd-wave", s.start, z = 8f, reach = 1f)
             if (s.name.contains("solo", true)) for (e in intArrayOf(-1, 1)) on("spotlight", e * 2f, 9f, 1.6f, e + 3)
             // After a silence of two seconds or more, the band comes back in.
-            val back = part.strikes.indices.lastOrNull { part.strikes[it].time <= now }
-            if (back != null && back > 0 && part.strikes[back].time - part.strikes[back - 1].end > 2) once("drop", part.strikes[back].time)
+            val back = past - 1
+            if (back > 0 && part.strikes[back].time - part.strikes[back - 1].end > 2) once("drop", part.strikes[back].time)
         }
         part.tones.lastOrNull { it.time <= now }?.let { once("tone-shift", it.time) }
 

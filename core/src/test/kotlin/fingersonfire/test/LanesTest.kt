@@ -1,8 +1,100 @@
 package fingersonfire.test
 
-import fingersonfire.chart.Lanes
+import fingersonfire.chart.*
+import fingersonfire.rules.Grade
+import fingersonfire.scene.*
 
 val lanesTest = suite("lanes") {
+    case("chord candidates match full scan across block edges, loops and seeks") {
+        val reference = DoubleArray(131)
+        val times = JudgementTimes(reference.size)
+        fun verify() {
+            for (end in listOf(0, 1, 63, 64, 65, 128, 131)) {
+                for (now in listOf(90.0, 1.2, -0.1, 0.0, 1.1999, 12.0, 89.0)) {
+                    val actual = ArrayList<Int>()
+                    times.recent(end, now) { actual.add(it) }
+                    check(actual == (0 until end).filter { now - reference[it] < 1.2 })
+                }
+            }
+        }
+        verify()
+        for (k in listOf(0, 63, 64, 127, 130)) {
+            for (t in listOf(89.5, 10.9, -2.0)) {
+                times[k] = t
+                reference[k] = t
+                verify()
+            }
+        }
+    }
+    case("dense lanes visit only the visible chart window across seeks") {
+        class Counted<T>(private val items: List<T>) : AbstractList<T>() {
+            var reads = 0
+            override val size get() = items.size
+            override fun get(index: Int): T { reads++; return items[index] }
+        }
+        val strikes = Counted(List(12_000) { Strike(it / 20.0, listOf(Note(it % 6, it % 12, 0.1))) })
+        val beats = Counted(List(2400) { Beat(it / 4.0, if (it % 4 == 0) it / 4 else -1) })
+        val part = Part(PartInfo("test", "synthetic", false, emptyList(), 0, "", null), 600.0,
+            strikes, emptyList(), emptyList(), beats, emptyList(), emptyList(), emptyList())
+        var hash = 0L
+        val g = object : Blind() {
+            override fun drawMany(mesh: Int, layout: IntArray, data: FloatArray, count: Int) {
+                super.drawMany(mesh, layout, data, count)
+                hash = hash * 1000003L + count
+                for (i in 0 until count * layout.sum()) hash = hash * 1000003L + data[i].toRawBits()
+            }
+        }
+        val road = LaneRoad(g, part, 1600, 900, Gear(g, Worn(), PICTURES, Look.STORM), Look.CLASSIC)
+        // Isolate lane preparation from unrelated full-song effects and stage animation.
+        road.plain = true; road.calm = true; road.show1 = "ripple"
+        val show = Show(strikes.size)
+        val times = doubleArrayOf(-0.1, 0.0, 299.95, 599.95, 601.0, 120.12, 0.05, 450.25)
+        fun frame(i: Int) = road.draw(0, times[i % times.size], i / 60.0, show)
+        repeat(32) { frame(it) }
+        strikes.reads = 0; beats.reads = 0; hash = 0
+        val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
+            ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
+        val start = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(160) { frame(it + 32) }
+        val bytes = (bean?.currentThreadAllocatedBytes ?: 0L) - start
+        println("        dense lanes reads/frame strikes=${strikes.reads / 160} beats=${beats.reads / 160} bytes=${bytes / 160} hash=$hash")
+        check(strikes.reads < 160 * 400 && beats.reads < 160 * 60)
+        road.show1 = null; road.calm = false
+        show.streak = 50
+        for (i in show.grades.indices) {
+            show.at[i] = i / 20.0
+            show.grades[i] = when (i % 5) {
+                0 -> Grade.UNHEARD
+                1 -> Grade.GREAT
+                2 -> null
+                else -> Grade.MISSED
+            }
+        }
+        repeat(32) { frame(it) }
+        strikes.reads = 0; beats.reads = 0; hash = 0
+        val effectsStart = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(160) { frame(it + 32) }
+        val effectsBytes = (bean?.currentThreadAllocatedBytes ?: 0L) - effectsStart
+        println("        dense effects reads/frame strikes=${strikes.reads / 160} beats=${beats.reads / 160} bytes=${effectsBytes / 160} hash=$hash")
+        check(strikes.reads < 160 * 400 && beats.reads < 160 * 80)
+        val mixed = Counted(strikes.mapIndexed { i, s ->
+            if (i % 3 == 1) s.copy(notes = s.notes + Note((i + 1) % 6, 3, 0.1)) else s
+        })
+        road.part = Part(PartInfo("test", "mixed", false, emptyList(), 0, "", null), 600.0,
+            mixed, emptyList(), emptyList(), beats, emptyList(), emptyList(), emptyList())
+        // The first chord was settled long after its chart time. A time-only cutoff would lose it.
+        show.at[1] = 299.9
+        show.at[6001] = 299.85
+        repeat(32) { frame(it) }
+        mixed.reads = 0; hash = 0
+        val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+        val cpu = clock.isCurrentThreadCpuTimeSupported && clock.isThreadCpuTimeEnabled
+        val begin = if (cpu) clock.currentThreadCpuTime else 0L
+        repeat(160) { frame(it + 32) }
+        val ns = if (cpu) (clock.currentThreadCpuTime - begin) / 160 else -1L
+        println("        mixed chords reads/frame=${mixed.reads / 160} cpuNs/frame=$ns hash=$hash")
+        check(mixed.reads < 160 * 400)
+    }
     case("low string is leftmost, high string rightmost") {
         same(0, Lanes.of(0)); same(5, Lanes.of(5))
         near(-5.0 / 6, Lanes.centre(0).toDouble(), 1e-6); near(5.0 / 6, Lanes.centre(5).toDouble(), 1e-6)

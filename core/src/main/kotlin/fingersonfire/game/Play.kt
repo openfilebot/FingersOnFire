@@ -184,7 +184,7 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
         show.speed = speed
         arcade?.let(::hud)
         profile?.drawing()
-        screen.draw(now, d.seconds % 1000, show)
+        screen.draw(now, d.seconds % 1000, show, profile)
         arcade?.let { floor(it, dt); ui.settle(); return out }
         val r = result
         if (r != null) { if (d.seconds > resultAt) r()?.let(::turn); ui.settle(); return out }

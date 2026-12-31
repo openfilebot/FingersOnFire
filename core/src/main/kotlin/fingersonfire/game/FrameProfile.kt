@@ -10,6 +10,9 @@ class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolea
     }
     private val update = LongArray(capacity)
     private val draw = LongArray(capacity)
+    private val prep = LongArray(capacity)
+    private val remaining = LongArray(capacity)
+    private var preparedFrames = 0
     private val frame = LongArray(capacity)
     private val cpu = LongArray(capacity)
     private val swap = LongArray(capacity)
@@ -38,11 +41,18 @@ class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolea
         boundary = System.nanoTime()
         drawing = true
     }
+    internal fun prepared(ns: Long) {
+        if (drawing && count < capacity) {
+            prep[count] = ns
+            preparedFrames++
+        }
+    }
     internal fun end() {
         if (!drawing || count >= capacity) return
         val end = System.nanoTime()
         update[count] = boundary - start
         draw[count] = end - boundary
+        remaining[count] = draw[count] - prep[count]
         frame[count++] = end - start
     }
 
@@ -76,7 +86,8 @@ class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolea
             fun p(percent: Int) = s[(n * percent - 1) / 100] / 1000
             return "${p(50)}/${p(95)}/${p(99)}"
         }
-        val base = "n=$count us p50/95/99 update=${us(update)} draw+ui=${us(draw)} game=${us(frame)}"
+        val base = "n=$count us p50/95/99 update=${us(update)} draw+ui=${us(draw)} game=${us(frame)}" +
+            (if (preparedFrames == count) " roadPrep=${us(prep)} otherDraw+ui=${us(remaining)}" else "")
         if (deviceFrames != count) return base
         return "$base callbackGap=${us(callbackGap, count - 1)} expectedGap=${us(targetGap, count - 1)}" +
             (if (gpu == null) " gpu=unavailable" else " gpuElapsed=${us(gpu, gpuCount)} gpuSamples=$gpuCount/$count") +

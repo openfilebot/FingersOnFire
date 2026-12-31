@@ -3,6 +3,7 @@ package fingersonfire.scene
 import kotlin.math.max
 import kotlin.math.min
 import fingersonfire.chart.Part
+import fingersonfire.game.FrameProfile
 import fingersonfire.chart.fill
 import fingersonfire.gfx.*
 import fingersonfire.rules.Grade
@@ -56,9 +57,9 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
     }
 
     /** Draws a whole frame onto the screen; the interface may be drawn over it. */
-    fun draw(now: Double, time: Double, show: Show) {
+    fun draw(now: Double, time: Double, show: Show, profile: FrameProfile? = null) {
         g.begin(world, width, height, floatArrayOf(0f, 0f, 0f, 1f))
-        highway.draw(world, now, time, show)
+        highway.draw(world, now, time, show, profile)
         bloom()
         g.begin(flat, width, height)
         g.state(Blend.NONE)

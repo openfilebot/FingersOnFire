@@ -79,6 +79,7 @@ class World(val g: Gfx = Blind(), override val store: MapStore = MapStore(), ove
     private val ringing = HashMap<Pair<Int, Int>, FloatArray>(); private var ringOf: Part? = null
 
     private var worked = false; var timing = false; val frameNs = ArrayList<Long>(); val soundNs = ArrayList<Long>()
+    var frameProbe: HostFrameProbe? = null
     fun step() {
         val t0 = System.nanoTime(); game.render(out, BLOCK); if (timing) soundNs += System.nanoTime() - t0; heardOut?.invoke(out)
         val p = game.play; val who = guitarist
@@ -90,7 +91,15 @@ class World(val g: Gfx = Blind(), override val store: MapStore = MapStore(), ove
         hands.removeAll { (at, w) -> at + w.size < frame }; coil?.let { c -> val y = c(out); for (i in x.indices) x[i] += y[i] }
         game.heard(synth.cable(x, 0.35f), BLOCK); frame += BLOCK
         // Pictures come at 60 a second and are seen as the sound is heard.
-        if (frame % (BLOCK * 2) == 0L) (g as? Recorder)?.fresh().also { worked = false; val t1 = System.nanoTime(); game.frame(width, height, frame * 1_000_000_000 / rate); if (timing && !worked) frameNs += System.nanoTime() - t1 }
+        if (frame % (BLOCK * 2) == 0L) {
+            (g as? Recorder)?.fresh()
+            worked = false
+            frameProbe?.begin()
+            val t1 = System.nanoTime()
+            game.frame(width, height, frame * 1_000_000_000 / rate)
+            frameProbe?.end(t1)
+            if (timing && !worked) frameNs += System.nanoTime() - t1
+        }
     }
     private fun pluck(part: Part, k: Int, at: Long, who: SimPlayer) {
         if (part !== ringOf) { ringing.clear(); ringOf = part }
@@ -144,6 +153,30 @@ private class BenchGraphics : Blind() {
     }
 }
 
+/** Pair wall and CPU on the same frame. The residual cannot identify why the thread stopped. */
+class HostFrameProbe(private val bean: java.lang.management.ThreadMXBean, n: Int) {
+    private val cpu = LongArray(n)
+    private val wall = LongArray(n)
+    private var start = 0L
+    private var count = 0
+    fun begin() { start = bean.currentThreadCpuTime }
+    fun end(t: Long) {
+        wall[count] = System.nanoTime() - t
+        cpu[count++] = bean.currentThreadCpuTime - start
+    }
+    fun report(): String {
+        check(count == wall.size)
+        val residual = LongArray(count) { (wall[it] - cpu[it]).coerceAtLeast(0) }
+        val slow = wall.indices.sortedByDescending { wall[it] }.take((count + 99) / 100)
+        fun us(a: LongArray): String {
+            val sorted = a.sortedArray()
+            return listOf(50, 95, 99).joinToString("/") { (sorted[(count * it - 1) / 100] / 1000).toString() }
+        }
+        return "host game.frame us p50/95/99 wall=${us(wall)} cpu=${us(cpu)} wallMinusCpu=${us(residual)} " +
+            "slowest1% majorityOffCpu=${slow.count { residual[it] > wall[it] / 2 }}/${slow.size}"
+    }
+}
+
 /** Fixed synthetic chart, simulated input, no driver or display. */
 fun playBench() {
     val gfx = BenchGraphics()
@@ -159,6 +192,9 @@ fun playBench() {
     val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
         ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
     val profile = FrameProfile(1200)
+    val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+    if (clock.isCurrentThreadCpuTimeSupported && clock.isThreadCpuTimeEnabled)
+        w.frameProbe = HostFrameProbe(clock, profile.capacity)
     w.game.profile = profile
     val startBytes = bean?.currentThreadAllocatedBytes ?: 0L
     w.run(20.0)
@@ -166,6 +202,7 @@ fun playBench() {
     w.game.profile = null
     check(profile.count == 1200 && w.game.playing && gfx.draws > before)
     println("synthetic host 1600x900 draws=${gfx.draws - before} ${profile.summary()}")
+    println(w.frameProbe?.report() ?: "host thread CPU unavailable")
     println("uniforms=${gfx.uniforms} arrays=${gfx.arrays} signature=${gfx.signature} hostBytes/frame=${if (bean == null) "n/a" else bytes / profile.count}")
 }
 
