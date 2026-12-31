@@ -33,6 +33,24 @@ val toneTest = suite("tone") {
 }
 
 val progressTest = suite("progress") {
+    case("catalog orders all and favorite songs, persists counts and honors the current shelf") {
+        val store = MapStore()
+        val c = Catalog(store)
+        val songs = listOf("z", "a", "b").map { fingersonfire.ui.SongCard(it, it, "", 0.0, null) }
+        fun ids() = c.select(songs).map { it.id }
+        c.toggle("z"); c.toggle("a"); c.played("b"); c.played("z"); c.played("z")
+        same(listOf("z", "a", "b"), ids())
+        c.sort(fingersonfire.ui.SongOrder.LEAST); same(listOf("a", "b", "z"), ids())
+        c.sort(fingersonfire.ui.SongOrder.TITLE); same(listOf("a", "b", "z"), ids())
+        c.sort(fingersonfire.ui.SongOrder.MOST); same(listOf("z", "b", "a"), ids())
+        c.showFavorites(true); same(listOf("z", "a"), ids())
+        same(listOf("a"), c.select(songs.drop(1)).map { it.id })
+        c.toggle("z"); same(listOf("a"), ids())
+        val restored = Catalog(store)
+        same(c.order, restored.order); same(2, restored.plays("z")); same(false, restored.liked("z"))
+        restored.clearPlays(); same(0, Catalog(store).plays("z")); same(true, Catalog(store).liked("a"))
+        store.write("catalog", "{"); same(0, Catalog(store).plays("z"))
+    }
     case("progress is kept, and survives being written and read, and being damaged") {
         val s = MapStore(); val p = Progress(s); p.part("0x1", "lead", "A \"song\"\n", "Lead", 3, 40); p.pass("0x1", "lead", "Part A", 0.8, 0.7, 12); p.pass("0x1", "lead", "Part A", 0.95, 0.7, 12); p.pass("0x1", "lead", "Part A", 0.5, 1.0, 12); p.proof("0x1", "lead", "Part A", true, 100)
         val q = Progress(s); same(p["0x1", "lead"], q["0x1", "lead"]); same(0.95, q["0x1", "lead"]!!.pieces["Part A"]!!.best); same(101L, q["0x1", "lead"]!!.pieces["Part A"]!!.memory.due); near(0.3, q.learned("0x1").toDouble(), 1e-6)

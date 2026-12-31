@@ -285,6 +285,21 @@ val neckTest = suite("neck") {
 val gameTest = suite("game") {
     fun world(name: String, body: World.() -> Unit) = case(name) { World().body() }
     fun World.toSong() { run(0.1); press("song song"); run(0.1); same(true, has("play"), "the song's page") }
+    world("catalog hearts filter the shelf without opening a song; only play and replay count") {
+        run(0.1)
+        press("heart song"); press("catalog Favorites")
+        same(true, has("song song")); same(false, has("song night-drive"))
+        press("heart song"); same(true, has("empty favorites"))
+        press("catalog All songs"); press("heart song")
+        toSong(); same(0, Catalog(store).plays("song"))
+        press("play"); run(0.5)
+        game.quick(Game.Quick.STOP_AND_GO); run(0.2)
+        game.quick(Game.Quick.STOP_AND_GO); run(0.2)
+        same(1, Catalog(store).plays("song"))
+        press("leave"); press("play"); run(0.3)
+        same(2, Catalog(store).plays("song"))
+        same(true, Catalog(store).liked("song"))
+    }
     fun World.best() = game.seen.filter { it.id.startsWith("piece ") }.first()
 
     world("from the home screen to a learned piece, which comes back tomorrow") {

@@ -30,6 +30,7 @@ internal class Desk(val g: Gfx, val host: Host) {
     val rate = host.rate
     val ui = Ui(g, host.writer)
     val progress = Progress(host.store)
+    val catalog = Catalog(host.store)
     val scores = Scores(host.store)
     val chimes by lazy { Chimes(host.rate) }
     var width = 0

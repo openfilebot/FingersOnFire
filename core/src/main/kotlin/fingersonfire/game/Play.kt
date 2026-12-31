@@ -641,7 +641,7 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
     private fun save(a: Arcade, e: Ending) { if (e.saved) return; e.saved = true; d.scores.add(id, part.info.id, a.level, e.keys, e.rows[e.mine]) }
 
     /** The same again from the start. */
-    private fun anew(a: Arcade) { arcade = Arcade(part, a.level, a.noFail); ending = null; fallenAt = -1.0; waiting.clear(); show.ending = ""; restart(from) }
+    private fun anew(a: Arcade) { arcade = Arcade(part, a.level, a.noFail); ending = null; fallenAt = -1.0; waiting.clear(); show.ending = ""; replay(from) }
 
     /** Letters are being typed. */
     val spelling get() = ending.let { it != null && !it.saved && d.seconds > it.since }
@@ -678,8 +678,8 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
             Turn.Leave -> out = Out.Leave
             Turn.Pause -> if (held != null) session.skip() else if (paused) resume() else pause()
             Turn.Skip -> session.skip()
-            Turn.Again -> { result = null; show.ending = ""; restart(from) }
-            Turn.WholeSong -> { whole = true; piece = null; exploring = false; looping = false; from = 0.0; to = part.length; restart(0.0) }
+            Turn.Again -> { result = null; show.ending = ""; replay(from) }
+            Turn.WholeSong -> { whole = true; piece = null; exploring = false; looping = false; from = 0.0; to = part.length; replay(0.0) }
             is Turn.Speed -> {
                 speed = t.to
                 if (exploring) player.speed(speed) else session.speed(speed)
@@ -767,11 +767,15 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
         if (a.cause == Cause.WRONG_FRET || a.cause == Cause.WRONG_STRING) session.waiting = true
     }
 
+    // Explicit replays count, but seeks, automatic practice loops and resumes do not.
+    private fun replay(t: Double) { restart(t); if (song != null) d.catalog.played(id) }
+
     // Last, so that everything above has its first value.
     init {
         settle()
         go(startAt)
         d.onAir = player
+        if (song != null) d.catalog.played(id)
     }
 
     private companion object {

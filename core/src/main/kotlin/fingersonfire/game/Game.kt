@@ -170,11 +170,18 @@ class Game(g: Gfx, private val host: Host) {
         if (NightDrive.ID !in covers) covers[NightDrive.ID] = NightDrive.cover().let { d.g.texture(it.width, it.height, it.rgba) }
         val all = songs()
         val today = tasks ?: d.progress.today(host.day(), all.filter { it.state == null }.map { it.id }.toSet()).also { tasks = it }
-        val cards = all.map { c -> SongCard(c.id, c.title, c.artist, c.length, c.state, covers[c.id] ?: 0, d.progress.learned(c.id), c.sample) }
-        val ask = Home().draw(ui, cards, today, s.account, host.cable, d.note ?: s.note, all.firstOrNull { it.id == d.scores.song && it.state == null }.let { c -> if (c == null) "Four levels, and a table for each." else "Last time: ${c.title}, ${d.scores.level.label}." }) ?: return
+        val catalog = d.catalog
+        val cards = catalog.select(all).map { c ->
+            SongCard(c.id, c.title, c.artist, c.length, c.state, covers[c.id] ?: 0, d.progress.learned(c.id),
+                c.sample, c.owner, catalog.liked(c.id), catalog.plays(c.id))
+        }
+        val ask = Home(catalog.favorites, catalog.order).draw(ui, cards, today, s.account, host.cable, d.note ?: s.note, all.firstOrNull { it.id == d.scores.song && it.state == null }.let { c -> if (c == null) "Four levels, and a table for each." else "Last time: ${c.title}, ${d.scores.level.label}." }) ?: return
         if (busy) return
         when (ask) {
             is Ask.Song -> open(ask.id) {}
+            is Ask.Heart -> catalog.toggle(ask.id)
+            is Ask.Favorites -> catalog.showFavorites(ask.only)
+            is Ask.Sort -> catalog.sort(ask.order)
             is Ask.Do -> begin(ask.task)
             Ask.Jam -> jamming()
             Ask.Tune -> tune(false, null, At.HOME, null)
@@ -265,7 +272,8 @@ class Game(g: Gfx, private val host: Host) {
 
     // ---- a song
     /** The account's songs, and the one everyone has. */
-    private fun songs() = host.source.cards.filter { !d.hides(it.id, it.owner) } + SongCard(NightDrive.ID, NightDrive.TITLE, NightDrive.ARTIST, NightDrive.LENGTH, null, sample = true)
+    private val demo = SongCard(NightDrive.ID, NightDrive.TITLE, NightDrive.ARTIST, NightDrive.LENGTH, null, sample = true)
+    private fun songs() = host.source.cards.filter { !d.hides(it.id, it.owner) } + demo
 
     private var song: Opened? = null
     private var songId = ""
@@ -529,7 +537,7 @@ class Game(g: Gfx, private val host: Host) {
             SettingsScreen.Wish.Back -> at = At.HOME
             is SettingsScreen.Wish.Change -> d.change(w.to)
             SettingsScreen.Wish.Cable -> setUp(At.SETTINGS)
-            SettingsScreen.Wish.Forget -> if (sure) { d.progress.forget(); d.scores.forget(); tasks = null; sure = false } else sure = true
+            SettingsScreen.Wish.Forget -> if (sure) { d.progress.forget(); d.scores.forget(); d.catalog.clearPlays(); tasks = null; sure = false } else sure = true
             SettingsScreen.Wish.Privacy -> { page = Page.PRIVACY; at = At.READING }
             SettingsScreen.Wish.Notices -> { page = Page.NOTICES; at = At.READING }
             SettingsScreen.Wish.ShowAll -> { d.hide(null); tasks = null }
