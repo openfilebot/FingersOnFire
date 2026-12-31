@@ -70,6 +70,15 @@ class Unlocker(
         return key
     }
 
+    /** Background artwork must never request a signature or contact the unlock service. */
+    @Synchronized override fun cachedKey(item: Owned, wallet: String): ByteArray? {
+        if (!keys.there) return null
+        val r = record(item.gateText)
+        val place = "$wallet ${r.name}"
+        val savedKey = open[place] ?: kept()[place] ?: return null
+        return unwrap(savedKey, r)
+    }
+
     @Synchronized override fun key(item: Owned, account: Account): ByteArray {
         val r = record(item.gateText)
         if (!keys.there) throw FormatException("This is sealed, and this build was made without the library that opens seals. See docs/6-BUILDING.md.")

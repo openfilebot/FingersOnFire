@@ -100,6 +100,7 @@ class Game(g: Gfx, private val host: Host) {
         // A window being dragged to another size changes every frame; what is costly waits until it rests.
         if (sizeSince >= 0 && now - sizeSince > 0.15) { sizeSince = -1.0; play?.resize() }
         d.listen(::hear)
+        if (coverShelf !== host.source.cards) resetShelf(host.source.cards)
         // A stage is built between two frames, never inside one.
         starting?.let { starting = null; it() }
         if (at.hears != hearing) { hearing = at.hears; host.listen(hearing) }
@@ -131,6 +132,7 @@ class Game(g: Gfx, private val host: Host) {
         }
         if (busy != null || refreshing && at == At.HOME) waiting(if (host.wallet.asking) "Confirm in your wallet" else busy ?: "Looking for your songs", busy != null)
         ui.end()
+        if (at == At.HOME || at == At.ARCADE) restoreArt()
     }
 
     private fun waiting(what: String, stop: Boolean) {
@@ -279,7 +281,47 @@ class Game(g: Gfx, private val host: Host) {
     private var songId = ""
     private var part = 0
     private var notes = 1f
-    private val covers = HashMap<String, Int>()
+    private val covers = LinkedHashMap<String, Int>()
+    private var coverShelf: List<SongCard>? = null
+    private val missingArt = HashSet<String>()
+    private var readingArt = false
+
+    /** A new index can reuse a record key with a new piece, or revoke access. */
+    private fun resetShelf(cards: List<SongCard>) {
+        coverShelf = cards
+        missingArt.clear()
+        for (id in covers.keys.filter { it != NightDrive.ID }) covers.remove(id)?.let(d.g::free)
+        if (songId != NightDrive.ID) { songId = ""; song = null }
+    }
+
+    /** The UI also lists offscreen items for accessibility. Decode visible covers only, one at a time. */
+    private fun restoreArt() {
+        if (readingArt || d.busy != null) return
+        val shelf = coverShelf ?: return
+        if (shelf.isEmpty()) return
+        val prefix = if (at == At.HOME) "song " else "arcade "
+        val visible = ui.seen.asSequence().filter {
+            it.role == Role.ITEM && it.id.startsWith(prefix) && it.box.bottom > 0 && it.box.y < ui.height
+        }.map { it.id.removePrefix(prefix) }.toSet()
+        val id = visible.firstOrNull { key ->
+            key != NightDrive.ID && key !in covers && key !in missingArt && shelf.any { it.id == key && it.state == null }
+        } ?: return
+        readingArt = true
+        d.away(null, {
+            try { host.source.cover(id) } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+        }) { art ->
+            readingArt = false
+            if (host.source.cards !== shelf || id in covers) return@away
+            if (art == null) missingArt += id
+            else {
+                while (covers.size >= 48) {
+                    val old = covers.keys.firstOrNull { it != NightDrive.ID && it !in visible && it != songId } ?: break
+                    covers.remove(old)?.let(d.g::free)
+                }
+                covers[id] = d.g.texture(art.width, art.height, art.rgba)
+            }
+        }
+    }
     private var news: String? = null
 
     private fun open(id: String, then: (Opened) -> Unit) {

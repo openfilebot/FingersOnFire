@@ -15,7 +15,10 @@ interface Pieces {
     fun piece(cid: String, calibration: Boolean, most: Int): ByteArray?
     /** What is published in the clear, by its IPFS address. Null when it cannot be had. The caller proves it. */
     fun clear(cid: String, most: Int): ByteArray?
-    /** Throws away a copy that turned out wrong, so that it is fetched again next time. */
+    /** Only complete local downloads are eligible for background migration. */
+    fun resident(cid: String): Boolean = false
+    fun localClear(cid: String): java.io.File? = null
+    /** Remove a bad copy or release the ciphertext after its replacement is committed. */
     fun drop(cid: String)
 }
 

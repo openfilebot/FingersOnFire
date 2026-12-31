@@ -59,6 +59,9 @@ private class Store(val desk: Desk) : Pieces {
     private fun get(cid: String): ByteArray? = kept[cid] ?: desk.files.entries.firstOrNull { online && it.key in cid }?.value?.also { kept[cid] = it; desk.asked += cid }
     override fun piece(cid: String, calibration: Boolean, most: Int) = get(cid).also { kinds += "piece" }
     override fun clear(cid: String, most: Int) = get(cid).also { kinds += "clear" }
+    override fun resident(cid: String) = cid in kept
+    var clearFile: java.io.File? = null
+    override fun localClear(cid: String) = clearFile
     override fun drop(cid: String) { kept.remove(cid); dropped += cid }
 }
 private class Shoebox : Saved { val all = HashMap<String, ByteArray>(); override fun read(name: String) = all[name]; override fun write(name: String, data: ByteArray?) { if (data == null) all.remove(name) else all[name] = data } }
@@ -106,8 +109,112 @@ val ownTest = suite("own") {
         val d = Desk(listOf(gated), mapOf("baga" to pack(seal(kek, file)).first)); val l = library(d, Me(ME)); l.refresh(); val o = l.entries.single().item
         same(true, file.contentEquals(l.open(o))); val n = d.asked.size; l.open(o); same(n, d.asked.size, "fetched again")
         fun why(d: Desk, me: Me = Me(ME), key: KeyUnwrapper? = KeyUnwrapper { _, _ -> kek.clone() }) = library(d, me, key).let { x -> x.refresh(); try { x.open(x.entries.single().item); "opened" } catch (e: FormatException) { e.message!! } }
-        same(true, "changed after it was sealed" in why(Desk(listOf(gated), mapOf("baga" to seal(kek, file).also { it[500]++ })))); same(true, "not the file its record describes" in why(Desk(listOf(gated), mapOf("baga" to seal(kek, file.copyOf(99))))))
+        same(true, "changed after it was sealed" in why(Desk(listOf(gated), mapOf("baga" to seal(kek, file).also { it[500]++ }))))
+        same("opened", why(Desk(listOf(gated), mapOf("baga" to seal(kek, file.copyOf(99))))), "song pt_hash is not required")
         same(true, "does not hold" in why(Desk(listOf(gated), holds = "0x1"))); same(true, "could not be checked" in why(Desk(listOf(gated), holds = null))); same(true, "Connect your account" in why(Desk(listOf(gated)), Me(null))); same(true, "cannot open sealed" in why(Desk(listOf(gated)), key = null)); same(true, "could not be fetched" in why(Desk(listOf(gated))))
+    }
+    fun onDisk(name: String, test: (java.io.File) -> Unit) = case("song storage: $name") {
+        val root = java.nio.file.Files.createTempDirectory("fingers-songs").toFile()
+        try { test(root) } finally { root.deleteRecursively() }
+    }
+    val song by lazy { zipOf("album/manifest.yaml" to "title: Test\ncover: art.png\n".toByteArray(), "album/art.png" to SampleSong.cover) }
+    onDisk("offline restart uses the CID for cover and playback without keys, and disconnect removes it") { root ->
+        val desk = Desk(listOf(gated), mapOf("baga" to seal(kek, song)))
+        val box = Shoebox(); val pieces = Store(desk); val wallet = Me(ME)
+        fun start(key: KeyUnwrapper?) = Library(desk, Index(desk, saved = box), wallet, key, pieces, box, unlocked = UnlockedStore(root))
+        val first = start(KeyUnwrapper { _, _ -> kek.clone() }); first.refresh()
+        same(true, song.contentEquals(first.open(first.entries.single().item)))
+        same(listOf("baga"), pieces.dropped); same(true, pieces.kept.isEmpty())
+        same(listOf("baga.feedpak"), root.walk().filter { it.isFile }.map { it.name }.toList())
+        desk.status = 500; desk.holds = null; pieces.online = false
+        val next = start(null); fails<FormatException> { next.refresh() }
+        val item = next.entries.single().item
+        same(true, SampleSong.cover.contentEquals(next.cover(item)))
+        same(true, song.contentEquals(next.open(item))); same(listOf("piece"), pieces.kinds)
+        wallet.address = TOKEN
+        fails<FormatException> { next.open(item) }; fails<FormatException> { next.cover(item) }
+        wallet.address = ME
+        desk.status = 200; desk.holds = "0x0"; next.refresh()
+        fails<FormatException> { next.open(next.entries.single().item) }
+        fails<FormatException> { next.cover(next.entries.single().item) }
+        next.leave(); same(null, UnlockedStore(root).find(ME, "baga"))
+    }
+    onDisk("a full playable song and its art survive a new record key and an offline restart") { root ->
+        val desk = Desk(listOf(gated), mapOf("baga" to seal(kek, SampleSong.bytes)))
+        val pieces = Store(desk); val box = Shoebox(); val wallet = Me(ME)
+        fun shelf(net: Desk, keys: KeyUnwrapper?): fingersonfire.game.Shelf {
+            val library = Library(net, Index(net, saved = box), wallet, keys, pieces, box, unlocked = UnlockedStore(root))
+            return fingersonfire.game.Shelf(library, wallet, SampleSong.decoder, PICTURES)
+        }
+        val first = shelf(desk, KeyUnwrapper { _, _ -> kek.clone() })
+        first.refresh()
+        val opened = first.open("0x2", 48000)
+        same(SampleSong.TITLE, opened.title)
+        same(true, opened.parts.isNotEmpty())
+        same(64, opened.cover?.width)
+        pieces.online = false
+        val newRecord = Desk(listOf(gated.replaceFirst("0x2", "0x3")))
+        shelf(newRecord, null).refresh()
+        newRecord.status = 500; newRecord.holds = null
+        val second = shelf(newRecord, null)
+        fails<FormatException> { second.refresh() }
+        same(64, second.cover("0x3")?.width)
+        val replay = second.open("0x3", 48000)
+        same(opened.title, replay.title)
+        same(opened.parts.map { it.strikes.size }, replay.parts.map { it.strikes.size })
+        same(opened.stems, replay.stems)
+        same(listOf("piece"), pieces.kinds)
+        same(1, root.walk().count { it.isFile })
+    }
+    onDisk("old ciphertext migrates on display only when the key is already local") { root ->
+        val desk = Desk(listOf(gated)); val pieces = Store(desk); pieces.online = false
+        var local = false
+        val keys = object : KeyUnwrapper {
+            override fun key(item: Owned, account: Account): ByteArray = error("interactive request")
+            override fun cachedKey(item: Owned, wallet: String) = if (local) kek.clone() else null
+        }
+        val lib = Library(desk, Index(desk), Me(ME), keys, pieces, unlocked = UnlockedStore(root))
+        lib.refresh(); val item = lib.entries.single().item
+        same(null, lib.cover(item)); same(true, pieces.kinds.isEmpty())
+        pieces.kept["baga"] = seal(kek, song)
+        same(null, lib.cover(item)); same(true, pieces.kinds.isEmpty())
+        local = true
+        same(true, SampleSong.cover.contentEquals(lib.cover(item)))
+        same(true, song.contentEquals(lib.open(item)))
+        same(listOf("piece"), pieces.kinds); same(listOf("baga"), pieces.dropped)
+    }
+    onDisk("failed persistence or authentication never evicts the original") { root ->
+        val desk = Desk(listOf(gated), mapOf("baga" to seal(kek, song))); val pieces = Store(desk)
+        val blocked = root.resolve("blocked").apply { createNewFile() }
+        fun start(dir: java.io.File, key: ByteArray) = Library(desk, Index(desk), Me(ME), KeyUnwrapper { _, _ -> key.clone() }, pieces, unlocked = UnlockedStore(dir)).also { it.refresh() }
+        val first = start(blocked, kek)
+        same(true, song.contentEquals(first.open(first.entries.single().item)))
+        val wrong = start(root, ByteArray(32))
+        fails<FormatException> { wrong.open(wrong.entries.single().item) }
+        same(true, pieces.dropped.isEmpty()); same(true, pieces.resident("baga"))
+        same(null, UnlockedStore(root).find(ME, "baga"))
+    }
+    onDisk("wallet isolation, safe paths, interrupted writes and replacement") { root ->
+        val store = UnlockedStore(root)
+        same(null, store.write("../bad", "baga", song) { true })
+        same(null, store.write(ME, "../bad", song) { true })
+        var checks = 0
+        same(null, store.write(ME, "baga", song) { ++checks == 1 })
+        same(true, root.walk().none { it.isFile })
+        store.write(TOKEN, "baga", song) { true }
+        same(null, store.find(ME, "baga"))
+        same(true, song.contentEquals(store.find(TOKEN.lowercase(), "baga")!!.readBytes()))
+        store.write(ME, "baga", song) { true }
+        store.clear(ME); same(true, store.find(TOKEN, "baga") != null)
+    }
+    onDisk("clear artwork uses the original local package without downloading or copying it") { root ->
+        val cid = address(song)
+        val desk = Desk(listOf(row("a", """{"fcid":"ipfs://$cid","name":"A.feedpak"}""")))
+        val pieces = Store(desk)
+        pieces.clearFile = root.resolve("original").apply { writeBytes(song) }
+        val lib = Library(desk, Index(desk), Me(null), null, pieces, unlocked = UnlockedStore(root))
+        lib.refresh(); same(true, SampleSong.cover.contentEquals(lib.cover(lib.entries.single().item)))
+        same(true, pieces.kinds.isEmpty()); same(1, root.walk().count { it.isFile })
     }
     case("a sealed file opens when its record also carries the lookup hash of its address") {
         val (car, root) = pack(seal(kek, file))

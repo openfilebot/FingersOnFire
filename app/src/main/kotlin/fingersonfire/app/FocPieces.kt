@@ -61,6 +61,14 @@ class FocPieces(private val context: Context, private val testnet: Boolean) : Pi
 
     override fun drop(cid: String) { attempt { cache.remove(cid) } }
 
+    override fun resident(cid: String) = attempt { cache.hasCompleteContent(cid) } == true
+
+    // A clear package is already a readable Feedpak. Do not persist a second copy.
+    override fun localClear(cid: String): File? = attempt {
+        if (!cache.exists(cid)) return@attempt null
+        cache.file(PieceRef(cid, 0L, emptyList(), chain = chain(testnet), ipfsIndexed = true, unixFsRoot = cid))
+    }
+
     private suspend fun whole(ref: PieceRef, most: Int): ByteArray {
         val out = ByteArrayOutputStream()
         cache.stream(ref).collect { if (out.size() + it.size > most) tooLarge(); out.write(it) }

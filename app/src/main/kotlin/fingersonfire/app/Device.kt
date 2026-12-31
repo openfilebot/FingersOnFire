@@ -63,13 +63,16 @@ class SystemWriter : Writer {
 object SystemPictures : Pictures {
     private const val MOST = 2048
 
-    override fun read(b: ByteArray): Picture? {
+    override fun read(b: ByteArray) = decode(b, MOST)
+    override fun cover(b: ByteArray) = decode(b, 384)
+
+    private fun decode(b: ByteArray, limit: Int): Picture? {
         val o = BitmapFactory.Options()
         o.inJustDecodeBounds = true
         BitmapFactory.decodeByteArray(b, 0, b.size, o)
         if (o.outWidth <= 0 || o.outHeight <= 0 || o.outWidth > 16_384 || o.outHeight > 16_384) return null
         o.inJustDecodeBounds = false
-        o.inSampleSize = generateSequence(1) { it * 2 }.first { maxOf(o.outWidth, o.outHeight) / it <= MOST }
+        o.inSampleSize = generateSequence(1) { it * 2 }.first { maxOf(o.outWidth, o.outHeight) / it <= limit }
         o.inPreferredConfig = Bitmap.Config.ARGB_8888
         // Colours as they are in the file: models use the fourth value for more than how clear a thing is.
         o.inPremultiplied = false

@@ -34,5 +34,8 @@ class FocCache(context: Context, val config: Config) : Closeable {
     fun stream(ref: PieceRef): Flow<ByteArray> = TODO()
     suspend fun openFblSessionOrNull(manifestRef: PieceRef, prefetchInBackground: Boolean = true): FblSession? = TODO()
     fun remove(pieceCid: String): Boolean = TODO()
+    fun hasCompleteContent(pieceCid: String): Boolean = TODO()
+    fun exists(pieceCid: String): Boolean = TODO()
+    suspend fun file(ref: PieceRef): File = TODO()
     override fun close() {}
 }

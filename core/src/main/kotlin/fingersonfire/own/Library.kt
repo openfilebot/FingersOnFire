@@ -1,8 +1,10 @@
 package fingersonfire.own
 
 import java.io.IOException
+import java.io.File
 import java.math.BigInteger
 import fingersonfire.chart.FormatException
+import fingersonfire.chart.Feedpak
 import fingersonfire.chart.Json
 import fingersonfire.chart.flag
 import fingersonfire.chart.int
@@ -60,7 +62,10 @@ interface Account {
 }
 
 /** Gets the key of sealed content from the unlock service; see docs/4-DESIGN.md, section 7. */
-fun interface KeyUnwrapper { fun key(item: Owned, account: Account): ByteArray }
+fun interface KeyUnwrapper {
+    fun key(item: Owned, account: Account): ByteArray
+    fun cachedKey(item: Owned, wallet: String): ByteArray? = null
+}
 
 /** Reads the index of what has been published. It allows few calls, so everything is read once a refresh. */
 class Index(private val net: Net, private val url: String = "https://rpc.rabdi.db-chain.testnet.arkiv.network", private val apiKey: String = "", private val now: () -> Long = System::currentTimeMillis, private val saved: Saved = Saved.None) {
@@ -139,7 +144,7 @@ class Index(private val net: Net, private val url: String = "https://rpc.rabdi.d
                 title = listOf(mark["name"].text(), says["title"].text(), payload["title"].text(), name.substringBeforeLast('.')).first { it.isNotEmpty() || it === name.substringBeforeLast('.') }.ifEmpty { "Untitled" }.take(200),
                 by = mark["author"].text().ifEmpty { row["owner"].text() }.take(100), sample = (mark["sample"].flag() || says["sample"].flag()) && clear != null,
                 gate = gate, gateText = gateJson, clear = clear, sealed = sealed, owner = row["owner"].text().lowercase(), size = payload["size"].num().toLong(),
-                plainHash = payload["pt_hash"].text().removePrefix("sha256:").lowercase().ifEmpty { null },
+                plainHash = if (song) null else payload["pt_hash"].text().removePrefix("sha256:").lowercase().ifEmpty { null },
                 block = whole(row["createdAt"])?.toLong() ?: 0,
             )
         }
@@ -164,12 +169,14 @@ class Vault(private val most: Long = 512L shl 20) {
 }
 
 /** Everything the account may use. All calls that reach the network belong on a worker thread. */
-class Library(private val net: Net, private val index: Index, private val account: Account, private val unwrapper: KeyUnwrapper?, private val pieces: Pieces, private val saved: Saved = Saved.None, private val vault: Vault = Vault()) {
+class Library(private val net: Net, private val index: Index, private val account: Account, private val unwrapper: KeyUnwrapper?, private val pieces: Pieces, private val saved: Saved = Saved.None, private val vault: Vault = Vault(), private val unlocked: UnlockedStore? = null) {
     class Entry(val item: Owned, val access: Access)
 
     @Volatile var entries: List<Entry> = emptyList()
         private set
-    private var seenBy: String? = null
+    @Volatile private var seenBy: String? = null
+    private val locks = Array(16) { Any() }
+    private fun lock(cid: String) = locks[cid.hashCode() and 15]
 
     fun refresh() {
         val who = account.address
@@ -186,7 +193,14 @@ class Library(private val net: Net, private val index: Index, private val accoun
     }
 
     /** Forgets everything of the last account at once. */
-    fun leave() { vault.clear(); entries = emptyList(); seenBy = null; saved.write(HOLDS, null) }
+    fun leave() {
+        val wallet = seenBy ?: account.address
+        entries = emptyList()
+        seenBy = null
+        vault.clear()
+        saved.write(HOLDS, null)
+        if (wallet != null) unlocked?.clear(wallet)
+    }
 
     /** A chain's answer replaces what was known. Where no answer came, the last one stands. */
     private fun remembered(who: String, fresh: Map<Gate, Boolean>): Map<Gate, Boolean> {
@@ -228,40 +242,103 @@ class Library(private val net: Net, private val index: Index, private val accoun
         return out
     }
 
-    /** The song or item itself, proved to be what its record says. The message of a failure is fit to show. */
-    fun open(o: Owned): ByteArray {
-        vault.get(o.id)?.let { return it }
+    private fun allowed(o: Owned): String? {
+        val who = account.address
+        if (who != seenBy) throw FormatException("The account changed. Refresh the library.")
         val entry = entries.firstOrNull { it.item === o } ?: throw FormatException("This is no longer in your library.")
         when (entry.access) {
             Access.LOCKED -> throw FormatException(if (account.address == null) "Connect your account to open this." else "Your account does not hold what this needs.")
             Access.UNKNOWN -> throw FormatException("It could not be checked whether you own this. Try again in a moment.")
             else -> {}
         }
-        val who = account.address
-        val most = (if (o.song) MOST_SONG else MOST_ITEM)
-        if (o.size > most) throw FormatException("This is too large to open safely.")
-        val b = if (o.sealed != null && !(o.sample && o.clear != null)) unseal(o, most) else fetchClear(o, most)
-        if (o.plainHash != null && sha256(b).hex() != o.plainHash) throw FormatException("This is not the file its record describes, so it was not opened.")
-        if (account.address != who) throw FormatException("The account changed while this was being opened.")
-        vault.put(o.id, b)
-        return b
+        return who
     }
 
-    private fun unseal(o: Owned, most: Int): ByteArray {
+    private fun current(o: Owned, who: String?) =
+        account.address == who && seenBy == who && entries.any { it.item === o }
+
+    private fun Owned.piece() = sealed?.takeUnless { sample && clear != null }
+    private fun Owned.raw() = clear!!.removePrefix("ipfs://").let { Regex("/ipfs/([^/?#]+)").find(it)?.groupValues?.get(1) ?: it }
+
+    /** Access is checked before every hit, including a file opened under an older Arkiv record. */
+    fun open(o: Owned): ByteArray {
+        val who = allowed(o)
+        val most = (if (o.song) MOST_SONG else MOST_ITEM)
+        if (o.size > most) throw FormatException("This is too large to open safely.")
+        val cid = o.piece()
+        val key = if (o.song) "song:${cid ?: o.raw()}" else "gear:${o.id}"
+        return synchronized(lock(cid ?: key)) {
+            if (!current(o, who)) throw FormatException("The account changed while this was being opened.")
+            vault.get(key)?.let { return@synchronized it }
+            val b = when {
+                cid == null -> fetchClear(o, most)
+                o.song && who != null && unlocked != null -> {
+                    val local = unlocked.find(who, cid)?.let { file ->
+                        try { file.readBytes().also { Feedpak.open(it) } }
+                        catch (_: IOException) { null }
+                        catch (_: FormatException) { null }
+                    }
+                    if (local != null) {
+                        if (pieces.resident(cid)) pieces.drop(cid)
+                        local
+                    } else unseal(o, most).also { persist(o, who, cid, it) }
+                }
+                else -> unseal(o, most)
+            }
+            if (!o.song && o.plainHash != null && sha256(b).hex() != o.plainHash) throw FormatException("This is not the file its record describes, so it was not opened.")
+            if (!current(o, who)) throw FormatException("The account changed while this was being opened.")
+            vault.put(key, b)
+            b
+        }
+    }
+
+    private fun persist(o: Owned, who: String, cid: String, b: ByteArray): File? {
+        // Don't discard the source for an unsupported or malformed package.
+        Feedpak.open(b)
+        val file = unlocked?.write(who, cid, b) { current(o, who) } ?: return null
+        pieces.drop(cid)
+        return file
+    }
+
+    /** Only local data, never interactive unlocking. Migrate older cached songs on first display. */
+    fun cover(o: Owned): ByteArray? {
+        if (!o.song) return null
+        val who = allowed(o)
+        val cid = o.piece()
+        val file = if (cid == null) {
+            val raw = o.raw()
+            if (!raw.startsWith("bafkrei") || Car.name(raw) == null) return null
+            pieces.localClear(raw)
+        } else {
+            if (who == null || unlocked == null || !Regex("[a-z0-9]{1,200}").matches(cid)) return null
+            synchronized(lock(cid)) {
+                unlocked.find(who, cid) ?: run {
+                    if (!current(o, who) || !pieces.resident(cid)) return null
+                    val key = unwrapper?.cachedKey(o, who) ?: return null
+                    val bytes = try { unseal(o, MOST_SONG, key) } finally { key.fill(0) }
+                    persist(o, who, cid, bytes)
+                }
+            }
+        } ?: return null
+        val art = Feedpak.cover(file)
+        return art?.takeIf { current(o, who) }
+    }
+
+    private fun unseal(o: Owned, most: Int, cached: ByteArray? = null): ByteArray {
         val how = unwrapper ?: throw FormatException("This is sealed, and this version cannot open sealed files.")
         if (!Regex("[a-z0-9]+").matches(o.sealed!!)) throw FormatException("Its record is damaged.")
         val test = o.gate?.chain?.name?.endsWith("SEPOLIA") == true
         val stored = pieces.piece(o.sealed, test, most + (most shr 4)) ?: throw FormatException("It could not be fetched just now.")
         val inside = Car.open(stored) ?: stored
         // A record's `sha256_ct` is not checked here: despite the name it hashes the text of the file's root address, for
-        // looking records up, not any bytes. The sealed file proves itself as it opens, and `pt_hash` proves what was in it.
-        val key = how.key(o, account)
+        // looking records up, not any bytes. The sealed file authenticates itself as it opens.
+        val key = cached ?: how.key(o, account)
         return try { Envelope.open(inside, key) } finally { key.fill(0) }
     }
 
     /** Clear content is one block, proved by its own address, so nobody on the way can change a byte. */
     private fun fetchClear(o: Owned, most: Int): ByteArray {
-        val cid = o.clear!!.removePrefix("ipfs://").let { Regex("/ipfs/([^/?#]+)").find(it)?.groupValues?.get(1) ?: it }
+        val cid = o.raw()
         val name = Car.name(cid) ?: throw FormatException("Its address is not one this version knows.")
         // Only the address of the bytes themselves. The address of a tree of blocks would fetch its top block alone.
         if (!cid.startsWith("bafkrei")) throw FormatException("It is published in a way this version cannot read.")

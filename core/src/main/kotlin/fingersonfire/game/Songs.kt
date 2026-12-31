@@ -33,7 +33,7 @@ object Songs {
         val (mix, stems) = sound(f, rate, decoder, most)
         mix.attacks // found now, not while the audio waits
         val tones = if (f.has("rigs.json")) try { Tone.fromRigs(Json.parse(f.bytes("rigs.json"))) } catch (e: FormatException) { emptyMap() } else emptyMap()
-        val cover = try { f.cover()?.let(pictures::read) } catch (e: FormatException) { null }
+        val cover = try { f.cover()?.let(pictures::cover) } catch (e: FormatException) { null }
         return Opened(f.title.ifEmpty { "Untitled" }, f.artist, named.map { it.second }, refused, mix, stems, cover, tones) { p, share ->
             // The chart's own easier levels, where it has them.
             if (p.phrases.none { it.top > 0 }) Easier.of(p, share)

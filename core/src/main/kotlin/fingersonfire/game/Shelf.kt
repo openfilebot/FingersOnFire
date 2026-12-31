@@ -10,7 +10,7 @@ import fingersonfire.ui.SongCard
 
 /** The library as the game sees it: what the account owns first, then a little of what it does not. */
 class Shelf(private val library: Library, private val me: Account, private val decoder: Decoder, private val pictures: Pictures, private val forget: () -> Unit = {}) : Source {
-    override var cards: List<SongCard> = emptyList()
+    @Volatile override var cards: List<SongCard> = emptyList()
         private set
     override var items: List<Item> = emptyList()
         private set
@@ -48,6 +48,7 @@ class Shelf(private val library: Library, private val me: Account, private val d
     private fun find(id: String) = library.entries.firstOrNull { it.item.id == id }?.item ?: throw FormatException("This is no longer in your library.")
 
     override fun open(id: String, rate: Int): Opened = Songs.open(library.open(find(id)), rate, decoder, pictures)
+    override fun cover(id: String) = library.cover(find(id))?.let(pictures::cover)
     override fun gear(id: String): ByteArray = library.open(find(id))
 
     companion object {

@@ -32,6 +32,7 @@ import fingersonfire.game.Shelf
 import fingersonfire.own.Index
 import fingersonfire.own.Library
 import fingersonfire.own.Unlocker
+import fingersonfire.own.UnlockedStore
 import fingersonfire.own.WalletLink
 import fingersonfire.time.ClockMap
 import fingersonfire.ui.Go
@@ -60,7 +61,8 @@ class MainActivity : Activity(), Host {
     override val source by lazy {
         val at = built("indexUrl")
         val index = Index(SystemNet, at, built("indexKey"), saved = kept)
-        Shelf(Library(SystemNet, index, wallet, unlocker, FocPieces(this, "testnet" in at), kept), wallet, SystemDecoder, pictures, unlocker::forget)
+        val songs = UnlockedStore(File(noBackupFilesDir, "songs"))
+        Shelf(Library(SystemNet, index, wallet, unlocker, FocPieces(this, "testnet" in at), kept, unlocked = songs), wallet, SystemDecoder, pictures, unlocker::forget)
     }
 
     override fun visit(address: String): Boolean = try {

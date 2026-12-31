@@ -54,6 +54,7 @@ interface Source {
     /** Forgets everything of the account at once. */
     fun leave()
     fun open(id: String, rate: Int): Opened
+    fun cover(id: String): Picture? = null
     fun gear(id: String): ByteArray
 }
 

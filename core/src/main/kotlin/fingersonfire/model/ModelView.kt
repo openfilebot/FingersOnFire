@@ -7,7 +7,10 @@ import fingersonfire.gfx.Mat4
 import fingersonfire.gfx.Shape3
 
 /** Turns a PNG or JPEG into RGBA. Android and the preview tool each have their own. */
-fun interface Pictures { fun read(b: ByteArray): Picture? }
+fun interface Pictures {
+    fun read(b: ByteArray): Picture?
+    fun cover(b: ByteArray): Picture? = read(b)
+}
 class Picture(val width: Int, val height: Int, val rgba: ByteArray)
 
 /** What the music is doing, each from 0 to 1. Models follow it through their "react" tags. */

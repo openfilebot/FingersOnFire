@@ -1,5 +1,7 @@
 package fingersonfire.chart
 
+import java.io.File
+import java.util.zip.ZipFile
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.round
@@ -255,16 +257,38 @@ class Feedpak private constructor(private val zip: Zip, private val top: String,
         private fun safe(p: String): Boolean =
             p.isNotEmpty() && '\\' !in p && ':' !in p && p.split('/').none { it.isEmpty() || it == ".." }
 
-        fun open(bytes: ByteArray): Feedpak {
-            val zip = Zip.open(bytes)
-            val top = if (MANIFEST in zip.names) "" else {
-                val found = zip.names.filter { it.endsWith("/$MANIFEST") && it.count { c -> c == '/' } == 1 }
+        private fun root(names: Set<String>) = if (MANIFEST in names) "" else {
+                val found = names.filter { it.endsWith("/$MANIFEST") && it.count { c -> c == '/' } == 1 }
                 (found.singleOrNull() ?: bad("This is not a feedpak song: it has no manifest")).removeSuffix(MANIFEST)
             }
-            val m = Yaml.parse(zip.read(top + MANIFEST)) as? Map<*, *> ?: bad("The song's manifest is damaged")
+
+        private fun manifest(bytes: ByteArray): Map<String, Any?> {
+            val m = Yaml.parse(bytes) as? Map<*, *> ?: bad("The song's manifest is damaged")
             val major = m.obj()["feedpak_version"].text().substringBefore('.').toIntOrNull() ?: 1
             if (major > 1) bad("This song uses a newer feedpak version ($major). Update the game to play it.")
-            return Feedpak(zip, top, m.obj())
+            return m.obj()
+        }
+
+        /** Read just two bounded members from disk, without loading the audio or the charts. */
+        fun cover(file: File): ByteArray? = ZipFile(file).use { zip ->
+            fun member(name: String, limit: Int): ByteArray? {
+                val entry = zip.getEntry(name) ?: return null
+                if (entry.size !in 1L..limit.toLong()) return null
+                return zip.getInputStream(entry).use { input ->
+                    val bytes = ByteArray(entry.size.toInt())
+                    java.io.DataInputStream(input).readFully(bytes)
+                    bytes.takeIf { input.read() == -1 }
+                }
+            }
+            val top = root(zip.entries().asSequence().map { it.name }.toSet())
+            val path = manifest(member(top + MANIFEST, 1 shl 20) ?: return null)["cover"].text()
+            if (safe(path)) member(top + path, 12 shl 20) else null
+        }
+
+        fun open(bytes: ByteArray): Feedpak {
+            val zip = Zip.open(bytes)
+            val top = root(zip.names)
+            return Feedpak(zip, top, manifest(zip.read(top + MANIFEST)))
         }
 
         private const val MANIFEST = "manifest.yaml"

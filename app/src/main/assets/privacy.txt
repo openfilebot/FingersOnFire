@@ -7,7 +7,9 @@ The sound is worked on in memory, as it comes in, on this device. While you prac
 You can refuse the microphone. The game then works with the keys.
 
 What is kept on this device
-Your settings, your scores and what you have learned, the results of the cable setup, which gear you wear, and, if you connected a wallet, the key of that connection. They are in the app's own private storage and are left out of backups. So that they play without a connection, the app also keeps what you have opened, the list of what is published, which of it your account held when last asked, and the keys that open your sealed content. Sealed content is kept sealed, and the keys are locked with your device's keystore.
+Your settings, favorites, play counts, scores, practice progress, cable setup, gear choices and wallet connection are kept in the app's private storage, outside backups. For offline use the game also keeps the library list, the last known ownership checks and keys protected by the device's keystore.
+
+After unlocking a song, the game saves the decrypted song file in a private folder for that wallet. This file is not separately encrypted. The game reads its artwork directly from the song. Older downloads can be converted using keys already on the device. The game removes the encrypted download after saving the song. Sealed gear stays encrypted on disk.
 
 What is sent, and to whom
 Without a wallet: the game asks a public index what has been published for it, and fetches what you open from storage providers and public gateways, and may ask a public content router who has it.
@@ -16,8 +18,8 @@ All of these can see your device's internet address, as every server can. They a
 The game asks your wallet only for its address and for signatures that open sealed content. It cannot ask for payments.
 
 Your choices
-Settings, Erase: removes all scores and progress.
-Account, Disconnect: ends the wallet's connection and drops everything of that account from the game, including its keys and what it was known to hold. Fetched copies stay on the device until the space is needed or the app is removed; sealed ones cannot be opened without the keys.
+Settings, Erase: removes scores, play counts and progress, but not favorites.
+Account, Disconnect: ends the wallet connection and removes its decrypted songs, keys and remembered ownership checks. Public files and encrypted downloads may remain in the download cache.
 Uninstalling removes everything.
 
 Children

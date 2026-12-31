@@ -16,9 +16,12 @@ your edge. Plug in a Real Tone Cable and play.
     next comes only when this one is in tune. The same screen leads you to any other tuning or capo a song wants, or
     the song can be moved to fit your guitar.
 - **Yours**: songs, stages, characters, guitars and note shapes come from what your account owns. Any glTF 2.0
-  model can be one. Nothing is loaded from the device.
-- **Without a connection**: what you have opened is kept and plays again offline. All published content is fetched and
-  kept by [foc-cache](https://central.sonatype.com/artifact/io.github.haven-hvn/foc-cache).
+  model can be one. Use the hearts on song cards to save favorites and sort by plays or title.
+- **Without a connection**: [foc-cache](https://central.sonatype.com/artifact/io.github.haven-hvn/foc-cache) retrieves
+  published content. After authenticated unlock, a song is saved as a decrypted Feedpak in private, non-backup
+  storage under `songs/<wallet>/<pieceCID>.feedpak`. Once the file is committed, the encrypted download is released.
+  Clear songs use the original cache file. Covers are read from the package, not saved separately. Disconnecting
+  removes that wallet's decrypted songs. Favorites, play counts and progress follow the Arkiv record key.
 
 One song, Night Drive, comes with the game and needs no account.
 

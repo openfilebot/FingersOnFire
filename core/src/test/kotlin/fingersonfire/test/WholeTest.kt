@@ -35,6 +35,12 @@ class Blind : Gfx {
 }
 
 class SampleSource(private val decoder: Decoder) : Source {
+    val coverReads = ArrayList<String>()
+    var artwork: ByteArray? = null
+    override fun cover(id: String): fingersonfire.model.Picture? {
+        coverReads += id
+        return artwork?.let(PICTURES::read)
+    }
     var left = 0; override fun leave() { left++; cards = emptyList(); items = emptyList() }
     override var cards = emptyList<SongCard>(); override var items = emptyList<Item>(); override val account: String? = "0x11…1111"; override var note: String? = null
     val gear = HashMap<String, ByteArray>(); var fail: String? = null
@@ -285,6 +291,17 @@ val neckTest = suite("neck") {
 val gameTest = suite("game") {
     fun world(name: String, body: World.() -> Unit) = case(name) { World().body() }
     fun World.toSong() { run(0.1); press("song song"); run(0.1); same(true, has("play"), "the song's page") }
+    world("song storage: home restores artwork once without opening locked or playable songs") {
+        source.artwork = SampleSong.cover
+        source.fail = "should not open the song"
+        run(0.5)
+        same(listOf("song"), source.coverReads)
+        same(true, has("song song"))
+        press("heart song"); press("catalog Favorites"); run(0.3)
+        same(listOf("song"), source.coverReads)
+        press("refresh"); run(0.5)
+        same(listOf("song", "song"), source.coverReads)
+    }
     world("catalog hearts filter the shelf without opening a song; only play and replay count") {
         run(0.1)
         press("heart song"); press("catalog Favorites")
