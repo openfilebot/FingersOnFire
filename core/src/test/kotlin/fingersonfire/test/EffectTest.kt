@@ -16,6 +16,45 @@ private fun large(v: Array<FloatArray>, rate: Int): List<Double> {
 }
 
 val effectTest = suite("effects") {
+    case("flash map stress preserves per-cell brightness and limiter gain") {
+        val map = FlashMap()
+        map.ceilings { x, y -> 0.2f + x * y * 0.4f }
+        val random = Random(741)
+        val shapes = Array(256) { i ->
+            val radius = if (i % 8 == 0) 0.35f else 0.045f
+            floatArrayOf(random.nextFloat() * 1.4f - 0.2f, random.nextFloat() * 1.4f - 0.2f,
+                (random.nextFloat() * 2 - 1) * radius, random.nextFloat() * radius, random.nextFloat())
+        }
+        var hash = 0L
+        var limited = 0
+        fun frame(i: Int) {
+            map.clear()
+            val intensity = if (i % 180 < 120 && i % 12 < 5) 1.5f else 0.003f
+            for (j in 0 until 96) {
+                val s = shapes[(i + j) % shapes.size]
+                map.add(s[0], s[1], s[2], s[3], intensity * s[4], j % 17 == 1)
+            }
+            val gain = map.allow(i / 60.0)
+            if (gain < 1f) limited++
+            hash = hash * 1000003 + gain.toRawBits()
+            for (k in 0 until FlashMap.W * FlashMap.H) hash = hash * 1000003 + map.guess(k).toRawBits()
+        }
+        repeat(600) { frame(it) }
+        hash = 0; limited = 0
+        val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+        val cpu = clock.isCurrentThreadCpuTimeSupported && clock.isThreadCpuTimeEnabled
+        val alloc = (clock as? com.sun.management.ThreadMXBean)
+            ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
+        val start = if (cpu) clock.currentThreadCpuTime else 0L
+        val bytes = alloc?.currentThreadAllocatedBytes ?: 0L
+        repeat(1200) { frame(it + 600) }
+        val used = alloc?.let { (it.currentThreadAllocatedBytes - bytes) / 1200 }
+        val ns = if (cpu) (clock.currentThreadCpuTime - start) / 1200 else null
+        println("        flash stress limited=$limited hash=$hash bytes/frame=$used cpuNs/frame=$ns")
+        // Pre-optimization reference: both growth and recovery, including all 576 cells.
+        same(752, limited)
+        same(-2687991800405607858L, hash)
+    }
     case("every built-in effect draws something, ends, and stays in reach") {
         same(70, BuiltIn.all.size)
         for ((name, r) in BuiltIn.all) { var drawn = 0

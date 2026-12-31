@@ -65,6 +65,10 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
 
     private val highway: Highway = if (neck == Neck.LANES) LaneRoad(g, part, width, height, gear, strings) else FretRoad(g, part, width, height, gear, strings, neck == Neck.FRETS_LOW_BELOW)
     private val look = highway.look
+    private val paletteB = FloatArray(3)
+    private val paletteC = FloatArray(3)
+    // box() copies RGB into the panel batch immediately; no instance retains this buffer.
+    private val chartColor = FloatArray(3)
 
     val road get() = highway
 
@@ -131,6 +135,8 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         g.draw(quad)
         panels.clear()
         letters.clear()
+        displayColor(look.b, paletteB)
+        displayColor(look.c, paletteC)
         chart(now, show)
         if (show.run?.over != true) figures(now, show)
         show.run?.let { arcade(it) }
@@ -190,10 +196,10 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         part.sections.forEachIndexed { k, s ->
             val a = at(s.start); val b = at(s.end)
             if (k % 2 == 0) box(a, chartTop, b - a, chartHigh, PALE, 0.045f)
-            if (now >= s.start && now < s.end) box(a, bottom + 2 * u, b - a - 2 * u, 3 * u, look(look.c), 1f, corner = 1.5f * u)
+            if (now >= s.start && now < s.end) box(a, bottom + 2 * u, b - a - 2 * u, 3 * u, paletteC, 1f, corner = 1.5f * u)
             if (font.has(s.name) && b - a > font.width(s.name, 11 * u, 0.06f) + 10 * u) write(s.name.uppercase(), a + 4 * u, bottom + 8 * u, 11 * u, PALE, if (now >= s.start && now < s.end) 1f else 0.62f, spacing = 0.06f)
         }
-        show.loop?.let { (a, b) -> box(at(a), chartTop - 2 * u, at(b) - at(a), chartHigh + 4 * u, look(look.b), 0.20f, corner = 4 * u, edge = 2 * u, edgeLight = 0.8f) }
+        show.loop?.let { (a, b) -> box(at(a), chartTop - 2 * u, at(b) - at(a), chartHigh + 4 * u, paletteB, 0.20f, corner = 4 * u, edge = 2 * u, edgeLight = 0.8f) }
         val step = wide / density.size
         val here = (now / part.length * density.size)
         // How each stretch went, where it has been played.
@@ -201,7 +207,11 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         val of = show.grades.total
         for (k in density.indices) {
             val h = max(2 * u, density[k] * (chartHigh - 6 * u))
-            val c = if (of[k] > 0) mix(BAD, GOOD, show.grades.hits[k].toFloat() / of[k]) else if (k < here) DIM else mix(look(look.b), look(look.c), density[k])
+            val c = when {
+                of[k] > 0 -> mix(BAD, GOOD, show.grades.hits[k].toFloat() / of[k], chartColor)
+                k < here -> DIM
+                else -> mix(paletteB, paletteC, density[k], chartColor)
+            }
             box(left + k * step + 0.5f * u, bottom - h, step - 1.4f * u, h, c, if (k < here && of[k] == 0) 0.5f else 0.95f, c, 0.55f, 1.5f * u)
         }
         val x = at(now)
@@ -211,7 +221,7 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
 
     private fun figures(now: Double, show: Show) {
         val y = height * 0.30f
-        val hot = mix(look(look.b), look(look.c), show.heat)
+        val hot = mix(paletteB, paletteC, show.heat)
         val run = show.run
         val tall = (if (show.practising) 118 * u else if (show.streak > 0) 224 * u else 108 * u) + if (run != null) 40 * u else 0f
         val wide = max(210 * u, if (show.streak > 0) font.width("${show.streak}", 64 * u) + font.width("X${show.times}", 40 * u) + 72 * u else 0f)
@@ -234,7 +244,7 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
             val b = y + if (show.streak > 0) 168 * u else 52 * u
             val w = wide - 32 * u
             box(40 * u, b, w, 7 * u, DIM, 0.45f, corner = 3.5f * u)
-            if (show.charge > 0.01f) box(40 * u, b, max(7 * u, w * show.charge), 7 * u, if (show.driving) WHITE else look(look.b), 1f, if (show.driving) GOLD else look(look.c), 1f, 3.5f * u)
+            if (show.charge > 0.01f) box(40 * u, b, max(7 * u, w * show.charge), 7 * u, if (show.driving) WHITE else paletteB, 1f, if (show.driving) GOLD else paletteC, 1f, 3.5f * u)
         }
         val right = width - 40 * u
         if (run != null) {
@@ -278,8 +288,13 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
     }
 
     /** A theme colour as the interface shows it: brighter, and in display light. */
-    private fun look(c: FloatArray) = FloatArray(3) { Math.pow(c[it].toDouble(), 1 / 2.2).toFloat() }
-    private fun mix(a: FloatArray, b: FloatArray, t: Float) = FloatArray(3) { a[it] + (b[it] - a[it]) * t }
+    private fun displayColor(c: FloatArray, out: FloatArray) {
+        for (i in 0..2) out[i] = Math.pow(c[i].toDouble(), 1 / 2.2).toFloat()
+    }
+    private fun mix(a: FloatArray, b: FloatArray, t: Float, out: FloatArray = FloatArray(3)): FloatArray {
+        for (i in 0..2) out[i] = a[i] + (b[i] - a[i]) * t
+        return out
+    }
 
     private companion object {
         const val LEVELS = 6

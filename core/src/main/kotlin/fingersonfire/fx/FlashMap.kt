@@ -19,11 +19,11 @@ class FlashMap(private val rise: Float = RISE, private val enough: Int = ENOUGH,
     private val high = FloatArray(W * H)
     /** 1 while a cell is up, -1 while it is down. */
     private val way = ByteArray(W * H) { -1 }
-    private val moved = BooleanArray(W * H)
     private val sum = IntArray((W + 1) * (H + 1))
     private val times = Array((W - ACROSS + 1) * (H - DOWN + 1)) { DoubleArray(many) { -10.0 } }
     /** When the last flashes of each area were over, or began if they are not: a flash counts when it is complete. */
     private val next = IntArray(times.size)
+    private val full = BooleanArray(times.size)
     private val up = BooleanArray(times.size)
     /** The fewest cells lit since an area went down, or the most since it came up. */
     private val turn = IntArray(times.size)
@@ -49,11 +49,20 @@ class FlashMap(private val rise: Float = RISE, private val enough: Int = ENOUGH,
         if (rx <= 0f || ry <= 0f || amount <= 0f) return
         // What is smaller than a cell lights only its share of it.
         val share = amount * min(1f, 2 * rx) * min(1f, 2 * ry)
-        for (j in max(0, (cy - ry).toInt())..min(H - 1, (cy + ry).toInt())) for (i in max(0, (cx - rx).toInt())..min(W - 1, (cx + rx).toInt())) {
-            val dx = (i + 0.5f - cx) / max(rx, 0.5f)
-            val dy = (j + 0.5f - cy) / max(ry, 0.5f)
-            val d = dx * dx + dy * dy
-            if (d < 1.2f) asked[j * W + i] += share * (1.2f - d) / 1.2f
+        val left = max(0, (cx - rx).toInt())
+        val right = min(W - 1, (cx + rx).toInt())
+        if (left > right) return
+        val width = max(rx, 0.5f)
+        val height = max(ry, 0.5f)
+        for (j in max(0, (cy - ry).toInt())..min(H - 1, (cy + ry).toInt())) {
+            val dy = (j + 0.5f - cy) / height
+            val dy2 = dy * dy
+            if (dy2 >= 1.2f) continue
+            for (i in left..right) {
+                val dx = (i + 0.5f - cx) / width
+                val d = dx * dx + dy2
+                if (d < 1.2f) asked[j * W + i] += share * (1.2f - d) / 1.2f
+            }
         }
     }
 
@@ -63,8 +72,12 @@ class FlashMap(private val rise: Float = RISE, private val enough: Int = ENOUGH,
     fun allow(seconds: Double): Float {
         var g = 1f
         // Areas that have had their flashes: the largest share of the light that adds no other.
-        val full = BooleanArray(times.size) { a -> times[a].all { seconds - it < window } }
-        if (full.any { it }) while (g > 0.04f && breaks(g, full)) g *= 0.75f
+        var anyFull = false
+        for (a in times.indices) {
+            full[a] = times[a].all { seconds - it < window }
+            if (full[a]) anyFull = true
+        }
+        if (anyFull) while (g > 0.04f && breaks(g)) g *= 0.75f
         if (g <= 0.04f) g = 0f
         // It comes back slowly: a sudden return would itself be a flash.
         gain = min(g, gain + 0.08f)
@@ -72,13 +85,19 @@ class FlashMap(private val rise: Float = RISE, private val enough: Int = ENOUGH,
         return gain
     }
 
-    private fun count(rises: (Int) -> Boolean) {
-        for (k in 0 until W * H) moved[k] = rises(k)
-        for (j in 0 until H) { var row = 0; for (i in 0 until W) { if (moved[j * W + i]) row++; sum[(j + 1) * (W + 1) + i + 1] = sum[j * (W + 1) + i + 1] + row } }
+    // Build the area sums in one pass without boxing a cell index for each predicate call.
+    private inline fun count(rises: (Int) -> Boolean) {
+        for (j in 0 until H) {
+            var row = 0
+            for (i in 0 until W) {
+                if (rises(j * W + i)) row++
+                sum[(j + 1) * (W + 1) + i + 1] = sum[j * (W + 1) + i + 1] + row
+            }
+        }
     }
     private fun within(i: Int, j: Int): Int = sum[(j + DOWN) * (W + 1) + i + ACROSS] - sum[j * (W + 1) + i + ACROSS] - sum[(j + DOWN) * (W + 1) + i] + sum[j * (W + 1) + i]
 
-    private fun breaks(g: Float, full: BooleanArray): Boolean {
+    private fun breaks(g: Float): Boolean {
         // All that would be up, not only what rises now: else an area could light up a few cells at a time.
         count { k -> shown(k, g) > base[k] + rise }
         for (j in 0..H - DOWN) for (i in 0..W - ACROSS) { val a = j * (W - ACROSS + 1) + i; if (full[a] && !up[a] && within(i, j) >= turn[a] + enough) return true }

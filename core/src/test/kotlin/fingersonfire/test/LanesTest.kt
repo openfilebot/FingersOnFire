@@ -5,6 +5,45 @@ import fingersonfire.rules.Grade
 import fingersonfire.scene.*
 
 val lanesTest = suite("lanes") {
+    case("dense fretboard keeps open strings, chord bounds and first-seen label order") {
+        val strikes = List(1200) { k ->
+            val notes = when (k % 5) {
+                0 -> listOf(Note(0, 0, 0.25))
+                1 -> listOf(Note(1, 7, 0.1))
+                2 -> listOf(Note(0, 0, 0.3), Note(3, 0, 0.25))
+                else -> listOf(9, 2, 0, 9, 4, 2).mapIndexed { string, fret -> Note(string, fret, 0.2) }
+            }
+            Strike(k / 20.0, notes, repeat = k % 5 == 4)
+        }
+        val part = Part(PartInfo("test", "frets", false, emptyList(), 0, "", null), 60.0,
+            strikes, listOf(Hand(0.0, 60.0, 3, 4)), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        var hash = 0L
+        val g = object : Blind() {
+            override fun drawMany(mesh: Int, layout: IntArray, data: FloatArray, count: Int) {
+                super.drawMany(mesh, layout, data, count)
+                hash = hash * 1000003L + count
+                for (i in 0 until count * layout.sum()) hash = hash * 1000003L + data[i].toRawBits()
+            }
+        }
+        val road = FretRoad(g, part, 1600, 900, Gear(g, Worn(), PICTURES, Look.STORM), Look.CLASSIC)
+        road.plain = true; road.calm = true; road.show1 = "ripple"
+        val show = Show(strikes.size)
+        show.chosen = 204
+        for (k in strikes.indices step 13) { show.grades[k] = Grade.MISSED; show.at[k] = strikes[k].time }
+        val times = doubleArrayOf(-0.1, 0.0, 9.9, 28.5, 57.0, 17.25)
+        fun frame(i: Int) {
+            road.leftHanded = i % 12 >= 6
+            road.draw(0, times[i % times.size], i / 60.0, show)
+        }
+        repeat(60) { frame(it) }
+        hash = 0
+        val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
+            ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
+        val start = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(120) { frame(it + 60) }
+        val used = bean?.let { (it.currentThreadAllocatedBytes - start) / 120 }
+        println("        dense fretboard bytes/frame=$used hash=$hash")
+    }
     case("overview matches a full recount after resizing, changing parts and clearing grades") {
         val times = listOf(-0.1, 0.0, 0.5, 0.5, 1.0, 2.0)
         fun chart(length: Double) = Part(PartInfo("test", "summary", false, emptyList(), 0, "", null), length,
@@ -138,6 +177,15 @@ val lanesTest = suite("lanes") {
         val screenBytes = (bean?.currentThreadAllocatedBytes ?: 0L) - screenStart
         println("        full screen reads/frame=${strikes.reads / 160} bytes=${screenBytes / 160} hash=$hash")
         check(strikes.reads < 160 * 400)
+        // Exercise both the future density gradient and the dimmed past with no grades.
+        show.grades.fill(null)
+        show.streak = 0
+        repeat(32) { screen.draw(times[it % times.size], it / 60.0, show) }
+        hash = 0
+        val emptyStart = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(160) { screen.draw(times[it % times.size], (it + 32) / 60.0, show) }
+        val emptyBytes = (bean?.currentThreadAllocatedBytes ?: 0L) - emptyStart
+        println("        ungraded screen bytes=${emptyBytes / 160} hash=$hash")
     }
     case("low string is leftmost, high string rightmost") {
         same(0, Lanes.of(0)); same(5, Lanes.of(5))

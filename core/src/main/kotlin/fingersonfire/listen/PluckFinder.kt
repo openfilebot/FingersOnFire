@@ -281,14 +281,7 @@ class PluckFinder(private val rate: Int, private val low: Boolean, private val l
     private fun back(k: Int) = (frames - 1 - k) % KEEP
 
     private fun spectrum(gate: Float) {
-        var e = 0f
-        for (i in 0 until size) {
-            val v = recent[(recentAt + i) % size]
-            e += v * v
-            re[i] = v * window[i]
-            im[i] = 0f
-        }
-        fft.forward(re, im)
+        val e = fft.windowPrefix(recent, recentAt, window, re, im, hi + 2)
         val k = frames % KEEP
         val now = spectra[k]
         for (b in lo - 1..hi + 1) now[b] = ln(1 + sqrt(re[b] * re[b] + im[b] * im[b]))

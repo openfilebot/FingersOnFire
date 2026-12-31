@@ -18,6 +18,22 @@ class Fft(val size: Int) {
 
     fun forward(re: FloatArray, im: FloatArray) = run(re, im, -1f)
 
+    /** Real circular window for spectral flux. Return unwindowed energy and
+     * write only the requested prefix of the spectrum. */
+    internal fun windowPrefix(samples: FloatArray, start: Int, window: FloatArray,
+                              re: FloatArray, im: FloatArray, bins: Int): Float {
+        require(bins in 1..size && start in 0 until size)
+        var energy = 0f
+        for (i in 0 until size) {
+            val v = samples[(start + i) and (size - 1)]
+            energy += v * v
+            re[swap[i]] = v * window[i]
+        }
+        im.fill(0f)
+        stages(re, im, -1f, bins)
+        return energy
+    }
+
     /** The inverse, scaled so that forward then inverse gives the input back. */
     fun inverse(re: FloatArray, im: FloatArray) {
         run(re, im, 1f)
@@ -33,13 +49,20 @@ class Fft(val size: Int) {
                 val b = im[i]; im[i] = im[j]; im[j] = b
             }
         }
+        stages(re, im, sign, size)
+    }
+
+    // Later stages combine equal offsets from two groups. Once half >= bins,
+    // no offset >= bins can feed the requested prefix.
+    private fun stages(re: FloatArray, im: FloatArray, sign: Float, bins: Int) {
         var half = 1
         while (half < size) {
             val stride = size / (2 * half)
+            val width = minOf(half, bins)
             var from = 0
             while (from < size) {
                 var w = 0
-                for (i in from until from + half) {
+                for (i in from until from + width) {
                     val j = i + half
                     val c = cos[w]
                     val s = sign * sin[w]

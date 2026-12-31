@@ -6,6 +6,7 @@ private val suites = listOf(lanesTest, containersTest, feedpakTest, timeTest, st
 
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "playbench") return playBench()
+    if (args.firstOrNull() == "fftbench") return fftBench()
     if (args.firstOrNull() == "stretch") return stretchTool(args.drop(1))
     if (args.firstOrNull() == "pluck") return pluckTool()
     if (args.firstOrNull() == "note") return noteTool()

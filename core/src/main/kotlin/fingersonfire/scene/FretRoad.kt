@@ -162,13 +162,19 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
         val seen = show.seen(k)
         val h = hand(s.time)
         under_ = h
-        val chord = s.notes.size > 1
+        val notes = s.notes
+        val chord = notes.size > 1
         val a = fade(z) * seen
         // A chord played again right away comes as its empty frame: the hand is there already.
         val again = chord && s.repeat && show.chosen != k
-        val fretted = s.notes.filter { it.fret > 0 }
-        val low = min(h.fret, fretted.minOfOrNull { it.fret } ?: h.fret)
-        val high = max(h.fret + h.width - 1, fretted.maxOfOrNull { it.fret } ?: 0)
+        var low = h.fret
+        var high = max(h.fret + h.width - 1, 0)
+        for (i in notes.indices) {
+            val f = notes[i].fret
+            if (f <= 0) continue
+            low = min(low, f)
+            high = max(high, f)
+        }
         val x0 = wire(low - 1); val x1 = wire(high)
         if (chord && !hit && z > line - 2.5f && a > 0f) {
             val lost = grade != null
@@ -178,10 +184,17 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             val a = seen * (0.10f + 0.90f * ((z - line - 0.5f) / 5f).coerceIn(0f, 1f)) * if (z < line) max(0f, 1 + (z - line) / 0.8f) else 1f
             frames.frame(x0, x1, z, if (again) HIGH * 0.42f else HIGH, c, a * if (lost) 0.4f else if (again) 0.45f else 0.85f, 0.035f + 0.01f * near, if (again) 0.20f else 0.45f, if (again) 0.06f else 0.06f)
             s.shape?.name?.takeIf { it.isNotBlank() && !again && !lost && font.has(it) }?.let { sign(it, min(x0, x1) - 0.32f - font.width(it, NAME) / 2, HIGH * 0.86f, z, NAME, 1f, 1f, 1f, a, UPRIGHT) }
-            if (!again && !lost) for (f in fretted.map { it.fret }.distinct()) sign("$f", fret(f), 0.17f, z - 0.05f, 0.42f, 1f, 0.80f, 0.30f, a * ((z - line - 1.5f) / 3f).coerceIn(0f, 1f), UPRIGHT)
+            // One label per fret in first-string order, without a list and set per chord.
+            if (!again && !lost) labels@ for (i in notes.indices) {
+                val f = notes[i].fret
+                if (f <= 0) continue
+                for (j in 0 until i) if (notes[j].fret == f) continue@labels
+                sign("$f", fret(f), 0.17f, z - 0.05f, 0.42f, 1f, 0.80f, 0.30f, a * ((z - line - 1.5f) / 3f).coerceIn(0f, 1f), UPRIGHT)
+            }
         }
         if (grade == null && !again) landed(k, s, z, show)
-        for (n in s.notes) {
+        for (i in notes.indices) {
+            val n = notes[i]
             val c = look.strings[n.string]
             val y = row(n.string)
             val x = px(n)

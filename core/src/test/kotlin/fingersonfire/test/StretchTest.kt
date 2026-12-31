@@ -40,7 +40,79 @@ private fun cents(x: FloatArray, hz: Double): Double {
     return 1200 * log2(1 + turn / (2 * PI) / (count * 1200.0 / RATE) / hz)
 }
 
+private fun referenceWindow(fft: Fft, samples: FloatArray, start: Int, window: FloatArray,
+                            re: FloatArray, im: FloatArray): Float {
+    var energy = 0f
+    for (i in 0 until fft.size) {
+        val v = samples[(start + i) % fft.size]
+        energy += v * v
+        re[i] = v * window[i]
+        im[i] = 0f
+    }
+    fft.forward(re, im)
+    return energy
+}
+
+/** Detector at 48 kHz. Alternate order to limit warmup bias. */
+fun fftBench() {
+    val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+    if (!clock.isCurrentThreadCpuTimeSupported || !clock.isThreadCpuTimeEnabled) {
+        println("Thread CPU time unavailable")
+        return
+    }
+    val fft = Fft(1024)
+    val random = Random(33)
+    val inputs = Array(32) { FloatArray(1024) { random.nextFloat() - 0.5f } }
+    val window = FloatArray(1024) { (0.5 - 0.5 * cos(2 * PI * it / 1024)).toFloat() }
+    val re = FloatArray(1024); val im = FloatArray(1024)
+    var expected: Long? = null
+    fun measure(prefix: Boolean): Long {
+        var hash = 0L
+        val start = clock.currentThreadCpuTime
+        repeat(2048) { i ->
+            val samples = inputs[i % inputs.size]
+            val at = i * 128 % 1024
+            val energy = if (prefix) fft.windowPrefix(samples, at, window, re, im, 130)
+                else referenceWindow(fft, samples, at, window, re, im)
+            hash = hash * 31 + energy.toRawBits()
+            hash = hash * 31 + re[i % 130].toRawBits()
+        }
+        val elapsed = clock.currentThreadCpuTime - start
+        check(expected == null || expected == hash)
+        expected = hash
+        return elapsed / 2048
+    }
+    repeat(4) { measure(false); measure(true) }
+    val full = LongArray(10); val partial = LongArray(10)
+    repeat(10) { i ->
+        if (i % 2 == 0) { full[i] = measure(false); partial[i] = measure(true) }
+        else { partial[i] = measure(true); full[i] = measure(false) }
+    }
+    println("host CPU ns/transform full=${full.toList()} prefix=${partial.toList()} hash=$expected")
+}
+
 val stretchTest = suite("stretch") {
+    case("FFT prefix matches full transform bit for bit across detector rates") {
+        val random = Random(457)
+        for (n in listOf(2, 8, 64, 1024, 16384)) {
+            val fft = Fft(n)
+            val widths = listOf(1, n / 2, n / 2 + 1, n) +
+                listOf(22050, 44100, 48000, 96000).map { min(n / 2, 6000 * n / it + 2) }
+            for (width in widths) repeat(4) { pass ->
+                val samples = FloatArray(n) { random.nextFloat() - 0.5f }
+                val window = FloatArray(n) { random.nextFloat() }
+                val start = when (pass) { 0 -> 0; 1 -> n - 1; else -> random.nextInt(n) }
+                val x = FloatArray(n); val y = FloatArray(n)
+                val re = FloatArray(n); val im = FloatArray(n) { Float.NaN }
+                val expected = referenceWindow(fft, samples, start, window, x, y)
+                val energy = fft.windowPrefix(samples, start, window, re, im, width)
+                check(expected.toRawBits() == energy.toRawBits())
+                for (i in 0 until width) {
+                    check(x[i].toRawBits() == re[i].toRawBits() && y[i].toRawBits() == im[i].toRawBits())
+                }
+            }
+        }
+    }
     case("FFT equals the definition, and comes back") {
         val r = Random(3); val n = 64; val x = FloatArray(n) { r.nextFloat() - 0.5f }; val y = FloatArray(n) { r.nextFloat() - 0.5f }
         val re = x.clone(); val im = y.clone(); val f = Fft(n); f.forward(re, im)
