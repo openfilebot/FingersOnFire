@@ -531,7 +531,7 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
             whole, exploring, h?.chordAt(now)?.name.orEmpty(), h?.nextChord(now)?.let { (t, c) -> "then ${c.name} in %.1f s".fill((t - now) / speed) }.orEmpty(), h?.key?.name.orEmpty(), if (d.seconds - saidAt < 2.5) said else "",
             about, if (mixing) levels() else null, player.clicking, take != null, hearing,
             if (exploring && song != null) places.size else 0, if (place >= 0) "About fret ${places[place].fret}" else "", song?.parts?.takeIf { it.size > 1 }?.let { part.info.name }, again, neck, looping,
-            "%d:%02d of %d:%02d".fill((now / 60).toInt(), (now % 60).toInt(), (part.length / 60).toInt(), (part.length % 60).toInt()),
+            if (song == null) "" else screen.chartTime.label(now, part.length),
         )
     }
 

@@ -11,6 +11,7 @@ import fingersonfire.game.FramePacing
 import fingersonfire.game.FrameProfile
 import fingersonfire.game.GpuTimer
 import fingersonfire.game.crossedBar
+import fingersonfire.scene.ChartTimeText
 
 private const val RATE = 48_000
 private const val PAIR = 50_000_000L // a pair every 50 ms
@@ -27,6 +28,40 @@ private fun errors(map: ClockMap, n: Int, heard: (Int) -> Double, reported: (Int
 private fun rms(v: List<Double>) = sqrt(v.sumOf { it * it } / v.size)
 
 val timeTest = suite("time") {
+    case("chart time follows seeks, negative lead-in, minutes and part changes") {
+        val clock = ChartTimeText()
+        fun original(t: Double, length: Double) = "%d:%02d of %d:%02d".fill(
+            (t / 60).toInt(), (t % 60).toInt(), (length / 60).toInt(), (length % 60).toInt())
+        for (t in listOf(0.0, -61.2, -1.1, -0.9, 0.0, 59.999, 60.0, 60.01, 5.2, 0.0, 3601.0))
+            for (length in listOf(0.0, 59.9, 60.0, 120.0, 120.99, 121.0, 7201.0)) {
+                same(original(t, length).replace(" of ", " / "), clock.label(t, length, onScreen = true))
+                same(original(t, length), clock.label(t, length))
+            }
+
+        val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
+            ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
+        val reference = arrayOfNulls<String>(1200)
+        val visible = arrayOfNulls<String>(1200)
+        fun oldClock(t: Double) = "%d:%02d".fill((t / 60).toInt(), (t % 60).toInt())
+        val start = bean?.currentThreadAllocatedBytes ?: 0L
+        for (i in reference.indices) {
+            reference[i] = original(i / 60.0, 123.4)
+            visible[i] = "${oldClock(i / 60.0)} / ${oldClock(123.4)}"
+        }
+        val middle = bean?.currentThreadAllocatedBytes ?: 0L
+        var previous: String? = null
+        var changes = 0
+        for (i in reference.indices) {
+            check(visible[i] == clock.label(i / 60.0, 123.4, onScreen = true))
+            val label = clock.label(i / 60.0, 123.4)
+            check(reference[i] == label)
+            if (label !== previous) changes++
+            previous = label
+        }
+        val end = bean?.currentThreadAllocatedBytes ?: 0L
+        same(20, changes)
+        if (bean != null) println("        chart time bytes/frame original=${(middle - start) / 1200} cached=${(end - middle) / 1200} labels=$changes")
+    }
     case("overdrive visits only the last crossed bar with a successor") {
         fun verify(beats: List<Beat>, before: Double, now: Double) {
             val k = beats.indexOfLast { it.bar >= 0 && it.time <= now }

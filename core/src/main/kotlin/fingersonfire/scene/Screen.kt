@@ -58,6 +58,31 @@ class ChartGrades(override val size: Int) : AbstractList<Grade?>() {
     }
 }
 
+/** Drawing-thread text only. Preserve truncation even during negative lead-in. */
+internal class ChartTimeText {
+    private var minutes = 0
+    private var seconds = 0
+    private var totalMinutes = 0
+    private var totalSeconds = 0
+    private var spoken = ""
+    private var visible = ""
+
+    fun label(now: Double, length: Double, onScreen: Boolean = false): String {
+        val m = (now / 60).toInt()
+        val s = (now % 60).toInt()
+        val tm = (length / 60).toInt()
+        val ts = (length % 60).toInt()
+        if (spoken.isEmpty() || m != minutes || s != seconds || tm != totalMinutes || ts != totalSeconds) {
+            val elapsed = "%d:%02d".fill(m, s)
+            val total = "%d:%02d".fill(tm, ts)
+            spoken = "$elapsed of $total"
+            visible = "$elapsed / $total"
+            minutes = m; seconds = s; totalMinutes = tm; totalSeconds = ts
+        }
+        return if (onScreen) visible else spoken
+    }
+}
+
 /** The whole picture while playing: the world with its glow, the song chart along the top, and the figures. */
 class Screen(private val g: Gfx, part: Part, private val width: Int, private val height: Int, gear: Gear, strings: Array<FloatArray> = Look.CLASSIC, neck: Neck = Neck.FRETS) {
     /** How the neck lies: frets across with the low string at the top or at the bottom, or strings as lanes. */
@@ -71,6 +96,7 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
     private val chartColor = FloatArray(3)
 
     val road get() = highway
+    internal val chartTime = ChartTimeText()
 
     /** The one effect to show for every hit, or null for the usual choice. */
     var only: String? by highway::show1
@@ -258,8 +284,7 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         write("SPEED", right, y - 22 * u, 12 * u, PALE, 0.65f, 1f, spacing = 0.12f)
         }
         if (show.caption.isNotEmpty() && font.has(show.caption)) write(show.caption.uppercase(), right, y + 58 * u, 20 * u, PALE, 0.9f, 1f, spacing = 0.05f)
-        fun clock(t: Double) = "%d:%02d".fill((t / 60).toInt(), (t % 60).toInt())
-        write("${clock(now)} / ${clock(part.length)}", right, y + 92 * u, 16 * u, PALE, 0.7f, 1f, spacing = 0.04f)
+        write(chartTime.label(now, part.length, onScreen = true), right, y + 92 * u, 16 * u, PALE, 0.7f, 1f, spacing = 0.04f)
     }
 
     /** Energy where the eyes already are, just above the road's far end, and the words of the moment. */

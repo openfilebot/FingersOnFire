@@ -43,6 +43,19 @@ val lanesTest = suite("lanes") {
         repeat(120) { frame(it + 60) }
         val used = bean?.let { (it.currentThreadAllocatedBytes - start) / 120 }
         println("        dense fretboard bytes/frame=$used hash=$hash")
+        // Exercise bar, finger and slide labels, including hand positions beyond the note limit.
+        val slides = strikes.mapIndexed { i, s ->
+            Strike(s.time, listOf(Note(i % 6, 10 + i % 13, 0.35, slideTo = 24, finger = i % 5)))
+        }
+        road.part = Part(part.info, 60.0, slides,
+            listOf(Hand(0.0, 20.0, 10, 4), Hand(20.0, 60.0, 35, 4)),
+            emptyList(), List(120) { Beat(it * 0.5, it) }, emptyList(), emptyList(), emptyList())
+        repeat(60) { frame(it) }
+        hash = 0
+        val labelStart = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(120) { frame(it + 60) }
+        val labels = bean?.let { (it.currentThreadAllocatedBytes - labelStart) / 120 }
+        println("        fret labels bytes/frame=$labels hash=$hash")
     }
     case("overview matches a full recount after resizing, changing parts and clearing grades") {
         val times = listOf(-0.1, 0.0, 0.5, 0.5, 1.0, 2.0)

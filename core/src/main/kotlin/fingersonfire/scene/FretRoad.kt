@@ -137,7 +137,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             if (z > far) break
             under.light(0f, 0.014f, z, 5, look.b, if (b.bar >= 0) 0.40f else 0.12f, half * 0.95f, if (b.bar >= 0) 0.05f else 0.03f)
             // Not where a chord stands: it carries its own.
-            if (b.bar >= 0 && z > line + 2f && this.part.strikes.binarySearchBy(b.time - 0.08) { it.time }.let { val k = if (it < 0) -it - 1 else it; this.part.strikes.getOrNull(k)?.let { s -> s.time < b.time + 0.08 && s.notes.size > 1 } != true }) { val h = hand(b.time); for (f in h.fret until h.fret + h.width) sign("$f", fret(f), 0.05f, z - 0.42f, 0.42f, 0.75f, 0.80f, 1f, 0.42f, 0.35f) }
+            if (b.bar >= 0 && z > line + 2f && this.part.strikes.binarySearchBy(b.time - 0.08) { it.time }.let { val k = if (it < 0) -it - 1 else it; this.part.strikes.getOrNull(k)?.let { s -> s.time < b.time + 0.08 && s.notes.size > 1 } != true }) { val h = hand(b.time); for (f in h.fret until h.fret + h.width) sign(numberLabel(f), fret(f), 0.05f, z - 0.42f, 0.42f, 0.75f, 0.80f, 1f, 0.42f, 0.35f) }
         }
 
         val first = this.part.strikes.binarySearchBy(now - 1.2) { it.time }.let { if (it < 0) -it - 1 else it }
@@ -189,7 +189,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
                 val f = notes[i].fret
                 if (f <= 0) continue
                 for (j in 0 until i) if (notes[j].fret == f) continue@labels
-                sign("$f", fret(f), 0.17f, z - 0.05f, 0.42f, 1f, 0.80f, 0.30f, a * ((z - line - 1.5f) / 3f).coerceIn(0f, 1f), UPRIGHT)
+                sign(numberLabel(f), fret(f), 0.17f, z - 0.05f, 0.42f, 1f, 0.80f, 0.30f, a * ((z - line - 1.5f) / 3f).coerceIn(0f, 1f), UPRIGHT)
             }
         }
         if (grade == null && !again) landed(k, s, z, show)
@@ -204,7 +204,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
                 val to = if (n.slideTo >= 0) n.slideTo else n.slideOff
                 if (trailBatch.next()) trailBatch.put(x, max(line, z), end, if (n.fret == 0) abs(x1 - x0) / 2 * 0.96f else 0.22f).put(c[0], c[1], c[2], (if (grade == null || hit) 0.7f else 0.25f) * if (n.fret == 0) 0.35f else 1f)
                     .put((n.bend * 0.30).toFloat(), if (n.has(Tech.VIBRATO)) 0.12f else 0f, if (held) 1f else 0f, if (to >= 0) 1f else 0f).put(y - 0.12f, if (to > 0) fret(to) - x else 0f, 0.35f, 0f)
-                if (to > 0 && end > line + 0.4f) sign("$to", fret(to), y + 0.36f, end, 0.38f, 1f, 1f, 1f, 0.85f * fade(end), UPRIGHT)
+                if (to > 0 && end > line + 0.4f) sign(numberLabel(to), fret(to), y + 0.36f, end, 0.38f, 1f, 1f, 1f, 0.85f * fade(end), UPRIGHT)
             }
             if (held) { shines(x, y, line + 0.5f, 0.3f, 0.25f, c, 0.6f); shake[n.string] = 1f; lit[n.string] = max(lit[n.string], 0.8f); burstHeld(n, c, now, k) }
             if (hit && n.sustain > 0.3) release(n, c, ((now - s.time - n.sustain) / show.speed).toFloat(), k)
@@ -239,7 +239,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
         if (chord) return
         // A note by itself stands on a stem, so that its fret can be told from afar; the fret is written at its foot.
         if (!lost) { over.post(x, 0f, y - 0.18f, z, c, 0.55f * seen, 0.022f); shadow(x, z, c, 0.6f, seen) }
-        sign("${n.fret}", x, 0.20f, z - 0.08f, 0.50f, 1f, 1f, 1f, seen * 0.9f * ((z - line - 1.0f) / 3f).coerceIn(0f, 1f), UPRIGHT)
+        sign(numberLabel(n.fret), x, 0.20f, z - 0.08f, 0.50f, 1f, 1f, 1f, seen * 0.9f * ((z - line - 1.0f) / 3f).coerceIn(0f, 1f), UPRIGHT)
     }
 
     /** Tells the flash limiter of a light of the neck's own that comes near. */
@@ -264,7 +264,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             front.post(x, 0.02f, HIGH - 0.02f, line, if (f == 0) WHITE else SILVER, if (f == 0) 0.55f else if (inside) 0.34f else 0.15f, if (f == 0) 0.08f else 0.030f)
             if (f == 0) continue
             val mine = f in here.fret until here.fret + here.width
-            figures.sign("$f", fret(f), -0.36f, line, 0.42f, if (mine) 1f else 0.55f, if (mine) 0.70f else 0.60f, if (mine) 0.14f else 0.75f, if (mine) 0.55f else 0.26f, UPRIGHT)
+            figures.sign(numberLabel(f), fret(f), -0.36f, line, 0.42f, if (mine) 1f else 0.55f, if (mine) 0.70f else 0.60f, if (mine) 0.14f else 0.75f, if (mine) 0.55f else 0.26f, UPRIGHT)
             if (f % 12 in DOTS) front.light(fret(f), HIGH / 2 - 0.10f, line, 0, WHITE, if (mine) 0.30f else 0.14f, 0.13f, 0.13f, 0f, 0f, 2f)
             if (f % 12 == 0) for (y in floatArrayOf(0.30f, 0.70f)) front.light(fret(f), HIGH * y - 0.10f, line, 0, WHITE, if (mine) 0.30f else 0.14f, 0.13f, 0.13f, 0f, 0f, 2f)
         }
@@ -291,7 +291,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
                 if (plate != null) batches[6].let { if (it.next()) it.put(fret(n.fret), y, line, w).put(c[0], c[1], c[2], 0.2f + filled * seen).put(0.08f, 0.21f, seen, 0f) }
                 shines(fret(n.fret), y, line, w, 0.21f, c, (0.15f + 0.45f * filled) * seen)
                 front.light(fret(n.fret), y - 0.21f, line, 3, c, 1.1f * seen, w, 0.21f, 0f, filled, 2f)
-                if (shown == 1 && n.finger > 0) figures.sign("${n.finger}", fret(n.fret), y, line - 0.02f, 0.34f, 1f, 1f, 1f, 0.95f, UPRIGHT)
+                if (shown == 1 && n.finger > 0) figures.sign(numberLabel(n.finger), fret(n.fret), y, line - 0.02f, 0.34f, 1f, 1f, 1f, 0.95f, UPRIGHT)
             }
         }
         under_ = here
@@ -374,6 +374,10 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
     private fun mix(a: FloatArray, b: FloatArray, t: Float) = FloatArray(3) { a[it] + (b[it] - a[it]) * t }
 
     private companion object {
+        // Hand ranges can extend beyond the largest playable note. Never clamp a label.
+        val NUMBER_LABELS = Array(Feedpak.MAX_FRET + 1) { it.toString() }
+        fun numberLabel(value: Int) = NUMBER_LABELS.getOrNull(value) ?: value.toString()
+
         const val STEP = 0.46f
         const val FOOT = 0.42f
         const val HIGH = FOOT * 2 + STEP * 5
