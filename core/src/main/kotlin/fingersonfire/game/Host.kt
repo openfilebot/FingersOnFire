@@ -14,18 +14,27 @@ import fingersonfire.ui.SongCard
 import fingersonfire.ui.Writer
 
 /**
- * A song opened and ready: its parts, its sound at the device's rate, and what was worked out from them.
+ * Charts are ready for browsing. The original and transposed charts share one audio preparation.
  * [easier] reads a part again with a share of its notes, where the chart has levels.
  */
 class Opened(
     val title: String, val artist: String, val parts: List<Part>,
     /** Parts that cannot be played here, each with its reason. */
     val refused: List<Pair<String, String>>,
-    val mix: Mix, val stems: List<String>, val cover: Picture?, val tones: Map<String, Tone>,
+    private val audio: Lazy<Pair<Mix, List<String>>>, val cover: Picture?, val tones: Map<String, Tone>,
     /** How far all of it has been moved to fit the guitar, in hundredths of a half step, and what it was before. */
     val by: Int = 0, private val before: Opened? = null,
     val easier: (Part, Double) -> Part = { p, _ -> p },
 ) {
+    constructor(title: String, artist: String, parts: List<Part>, refused: List<Pair<String, String>>,
+        mix: Mix, stems: List<String>, cover: Picture?, tones: Map<String, Tone>,
+        easier: (Part, Double) -> Part = { p, _ -> p },
+    ) : this(title, artist, parts, refused, lazyOf(mix to stems), cover, tones, easier = easier)
+
+    val ready get() = audio.isInitialized()
+    fun prepare() { audio.value }
+    val mix get() = audio.value.first
+    val stems get() = audio.value.second
     val maps = parts.map { PartMap(it) }
     val harmony = Harmony(parts)
 
@@ -36,7 +45,7 @@ class Opened(
     fun moved(by: Int): Opened {
         val o = plain
         if (by == 0) return o
-        return Opened(o.title, o.artist, o.parts.map { it.moved(by) }, o.refused, o.mix, o.stems, o.cover, o.tones, by, o) { p, share -> o.easier(o.parts.first { it.info.id == p.info.id }, share).moved(by) }
+        return Opened(o.title, o.artist, o.parts.map { it.moved(by) }, o.refused, o.audio, o.cover, o.tones, by, o) { p, share -> o.easier(o.parts.first { it.info.id == p.info.id }, share).moved(by) }
     }
 }
 
@@ -54,6 +63,8 @@ interface Source {
     /** Forgets everything of the account at once. */
     fun leave()
     fun open(id: String, rate: Int): Opened
+    fun browse(id: String, rate: Int, needCover: Boolean): Opened = open(id, rate)
+    fun localTunings(): Map<String, List<String>> = emptyMap()
     fun cover(id: String): Picture? = null
     fun gear(id: String): ByteArray
 }

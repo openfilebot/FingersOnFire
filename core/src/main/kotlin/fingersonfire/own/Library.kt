@@ -51,6 +51,7 @@ class Owned(
     /** Where it is: in the clear, or sealed. */
     val clear: String?, val sealed: String?,
     val owner: String, val size: Long, val plainHash: String?, val block: Long,
+    val tuning: String = "",
 )
 
 enum class Access { SAMPLE, OPEN, LOCKED, UNKNOWN }
@@ -122,6 +123,7 @@ class Index(private val net: Net, private val url: String = "https://rpc.rabdi.d
             for (a in row["attributes"].objects()) says[a["name"].text()] = a["value"]
             val payload = unhex(says["payload"].text())?.let { Json.parse(it).obj() } ?: return null
             val mark = payload["x"].obj()["fingersonfire"].obj()
+            val guitar = payload["x"].obj()["guitar"].obj()
             val name = payload["name"].text().ifEmpty { says["name"].text() }.removeSuffix(".enc")
             val ending = name.substringAfterLast('.', "").lowercase()
             val song = if (mark.isEmpty()) ending == "feedpak" || ending == "sloppak" else mark["kind"].text() == "song"
@@ -141,8 +143,13 @@ class Index(private val net: Net, private val url: String = "https://rpc.rabdi.d
             if (clear == null && sealed == null) return null
             return Owned(
                 id = row["key"].text().ifEmpty { return null }, song = song, slot = Slot.entries.firstOrNull { it.name.equals(mark["slot"].text(), true) }.takeIf { item },
-                title = listOf(mark["name"].text(), says["title"].text(), payload["title"].text(), name.substringBeforeLast('.')).first { it.isNotEmpty() || it === name.substringBeforeLast('.') }.ifEmpty { "Untitled" }.take(200),
-                by = mark["author"].text().ifEmpty { row["owner"].text() }.take(100), sample = (mark["sample"].flag() || says["sample"].flag()) && clear != null,
+                title = listOf(mark["name"].text(), guitar["title"].text(), says["title"].text(), payload["title"].text(), name.substringBeforeLast('.')).firstOrNull { it.isNotBlank() }?.take(200) ?: "Untitled",
+                by = if (song) guitar["artist"].text().ifBlank { mark["author"].text() }.take(100)
+                    else mark["author"].text().ifEmpty { row["owner"].text() }.take(100),
+                sample = (mark["sample"].flag() || says["sample"].flag()) && clear != null,
+                tuning = listOf(guitar, mark, payload, says).firstNotNullOfOrNull { fields ->
+                    fields["tuning"].text().trim().takeIf { it.isNotEmpty() }?.take(100)
+                }.orEmpty(),
                 gate = gate, gateText = gateJson, clear = clear, sealed = sealed, owner = row["owner"].text().lowercase(), size = payload["size"].num().toLong(),
                 plainHash = if (song) null else payload["pt_hash"].text().removePrefix("sha256:").lowercase().ifEmpty { null },
                 block = whole(row["createdAt"])?.toLong() ?: 0,
@@ -260,8 +267,14 @@ class Library(private val net: Net, private val index: Index, private val accoun
     private fun Owned.piece() = sealed?.takeUnless { sample && clear != null }
     private fun Owned.raw() = clear!!.removePrefix("ipfs://").let { Regex("/ipfs/([^/?#]+)").find(it)?.groupValues?.get(1) ?: it }
 
+    fun open(o: Owned): ByteArray = load(o, { file -> file.readBytes().also { Feedpak.open(it) } }, {}) { bytes, _ -> bytes }
+
+    /** On a disk hit, keep the package file-backed instead of copying all audio into the vault. */
+    fun feedpak(o: Owned, origin: (String) -> Unit): Feedpak =
+        load(o, { file -> Feedpak.open(file) }, origin) { bytes, parsed -> parsed ?: Feedpak.open(bytes) }
+
     /** Access is checked before every hit, including a file opened under an older Arkiv record. */
-    fun open(o: Owned): ByteArray {
+    private fun <T : Any> load(o: Owned, disk: (File) -> T, origin: (String) -> Unit, read: (ByteArray, Feedpak?) -> T): T {
         val who = allowed(o)
         val most = (if (o.song) MOST_SONG else MOST_ITEM)
         if (o.size > most) throw FormatException("This is too large to open safely.")
@@ -269,35 +282,54 @@ class Library(private val net: Net, private val index: Index, private val accoun
         val key = if (o.song) "song:${cid ?: o.raw()}" else "gear:${o.id}"
         return synchronized(lock(cid ?: key)) {
             if (!current(o, who)) throw FormatException("The account changed while this was being opened.")
-            vault.get(key)?.let { return@synchronized it }
+            vault.get(key)?.let { origin("memory"); return@synchronized read(it, null) }
+            var parsed: Feedpak? = null
             val b = when {
-                cid == null -> fetchClear(o, most)
+                cid == null -> { origin("clear"); fetchClear(o, most) }
                 o.song && who != null && unlocked != null -> {
                     val local = unlocked.find(who, cid)?.let { file ->
-                        try { file.readBytes().also { Feedpak.open(it) } }
+                        try { disk(file) }
                         catch (_: IOException) { null }
                         catch (_: FormatException) { null }
                     }
                     if (local != null) {
+                        origin("local")
                         if (pieces.resident(cid)) pieces.drop(cid)
-                        local
-                    } else unseal(o, most).also { persist(o, who, cid, it) }
+                        if (!current(o, who)) throw FormatException("The account changed while this was being opened.")
+                        return@synchronized local
+                    }
+                    origin("unlock")
+                    unseal(o, most).also {
+                        parsed = Feedpak.open(it)
+                        persist(o, who, cid, it)
+                    }
                 }
-                else -> unseal(o, most)
+                else -> { origin("unlock"); unseal(o, most) }
             }
             if (!o.song && o.plainHash != null && sha256(b).hex() != o.plainHash) throw FormatException("This is not the file its record describes, so it was not opened.")
             if (!current(o, who)) throw FormatException("The account changed while this was being opened.")
             vault.put(key, b)
-            b
+            read(b, parsed)
         }
     }
 
     private fun persist(o: Owned, who: String, cid: String, b: ByteArray): File? {
-        // Don't discard the source for an unsupported or malformed package.
-        Feedpak.open(b)
         val file = unlocked?.write(who, cid, b) { current(o, who) } ?: return null
         pieces.drop(cid)
         return file
+    }
+
+    /** Inspect downloaded arrangements only. Filtering cannot prompt, fetch or unlock songs. */
+    fun localSong(o: Owned): Feedpak? {
+        if (!o.song) return null
+        val who = allowed(o)
+        val cid = o.piece()
+        val file = if (cid != null) unlocked?.find(who ?: return null, cid) else {
+            val raw = o.raw()
+            if (!raw.startsWith("bafkrei") || Car.name(raw) == null || !pieces.resident(raw)) return null
+            pieces.localClear(raw)
+        }
+        return file?.let { Feedpak.open(it) }?.takeIf { current(o, who) }
     }
 
     /** Only local data, never interactive unlocking. Migrate older cached songs on first display. */
@@ -316,6 +348,7 @@ class Library(private val net: Net, private val index: Index, private val accoun
                     if (!current(o, who) || !pieces.resident(cid)) return null
                     val key = unwrapper?.cachedKey(o, who) ?: return null
                     val bytes = try { unseal(o, MOST_SONG, key) } finally { key.fill(0) }
+                    Feedpak.open(bytes)
                     persist(o, who, cid, bytes)
                 }
             }

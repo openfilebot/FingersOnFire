@@ -80,6 +80,12 @@ val feedpakTest = suite("feedpak") {
         same(listOf(0, 1), part.strikes[2].notes.map { it.string }); same(true, part.strikes[2].notes[1].has(Tech.MUTE))
         same(1, part.shapes.size); same(true, part.shapes[0].arpeggio)
     }
+    case("catalog reads offsets from the chart only when absent from the manifest") {
+        same(-2, Feedpak.open(pack()).arrangements().first().tuning.first())
+        val legacy = MANIFEST.replace("  tuning: [-2, 0, 0, 0, 0, 0]", "")
+        same(9, Feedpak.open(pack(legacy)).arrangements().first().tuning.first())
+        same(false, Feedpak.open(pack(legacy, "{}")).arrangements().any { it.file == "a/lead.json" })
+    }
     case("pitch: manifest tuning and capo win over the chart's; harmonics ring above the fret") {
         val part = Feedpak.open(pack()).let { it.load(it.parts[0]) }
         same(38 + 2, part.pitch(part.strikes[5].notes[0]), "open string under the capo")

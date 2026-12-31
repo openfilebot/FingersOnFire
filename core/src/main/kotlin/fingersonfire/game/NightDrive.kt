@@ -131,14 +131,22 @@ object NightDrive {
     }
 
     // ---- its sound
-    fun open(rate: Int): Opened {
+    fun open(rate: Int): Opened = browse(rate, true).also { it.prepare() }
+
+    fun browse(rate: Int, needCover: Boolean): Opened {
         val parts = parts()
         val tones = (Tone.BUILT_IN + Tone.BASS).associateBy { it.name }
+        val audio = lazy {
+            makeMix(parts, rate, tones) to listOf("Drums and keys", "Bass", "Rhythm guitar", "Lead guitar")
+        }
+        return Opened(TITLE, ARTIST, parts, emptyList(), audio, if (needCover) cover() else null, tones) { p, share -> Easier.of(p, share) }
+    }
+
+    private fun makeMix(parts: List<Part>, rate: Int, tones: Map<String, Tone>): Mix {
         // Side by side: each is a second or two of work, and has nothing to do with the others.
         val stems = listOf({ band(rate) }, { stem(parts[2], rate, tones, 0.70f, 0f) }, { stem(parts[1], rate, tones, 0.55f, -0.35f) }, { stem(parts[0], rate, tones, 0.72f, 0.25f) })
             .map { make -> FutureTask(make).also { Thread(it, "stem").start() } }.map { try { it.get() } catch (e: ExecutionException) { throw e.cause ?: e } }
-        val mix = Mix(stems).also { it.attacks }
-        return Opened(TITLE, ARTIST, parts, emptyList(), mix, listOf("Drums and keys", "Bass", "Rhythm guitar", "Lead guitar"), cover(), tones) { p, share -> Easier.of(p, share) }
+        return Mix(stems).also { it.attacks }
     }
 
     /** A guitar part played on the built-in guitar, through the sounds it asks for. */

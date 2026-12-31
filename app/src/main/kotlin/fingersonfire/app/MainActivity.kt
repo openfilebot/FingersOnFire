@@ -62,7 +62,9 @@ class MainActivity : Activity(), Host {
         val at = built("indexUrl")
         val index = Index(SystemNet, at, built("indexKey"), saved = kept)
         val songs = UnlockedStore(File(noBackupFilesDir, "songs"))
-        Shelf(Library(SystemNet, index, wallet, unlocker, FocPieces(this, "testnet" in at), kept, unlocked = songs), wallet, SystemDecoder, pictures, unlocker::forget)
+        Shelf(Library(SystemNet, index, wallet, unlocker, FocPieces(this, "testnet" in at), kept, unlocked = songs), wallet, SystemDecoder, pictures, unlocker::forget) {
+            android.util.Log.d("FoFLoad", it)
+        }
     }
 
     override fun visit(address: String): Boolean = try {

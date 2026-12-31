@@ -10,7 +10,7 @@ import fingersonfire.practice.PartMap
 import fingersonfire.practice.Piece
 
 /** A song as the shelves show it. [state] is null when it can be opened, else why it cannot. */
-class SongCard(val id: String, val title: String, val artist: String, val length: Double, val state: String?, val cover: Int = 0, val learned: Float = 0f, val sample: Boolean = false, val owner: String = "", val favorite: Boolean = false, val plays: Int = 0)
+class SongCard(val id: String, val title: String, val artist: String, val length: Double, val state: String?, val cover: Int = 0, val learned: Float = 0f, val sample: Boolean = false, val owner: String = "", val favorite: Boolean = false, val plays: Int = 0, val tunings: List<String> = emptyList(), val published: Boolean = false)
 
 enum class SongOrder(val label: String) { DEFAULT("Default"), MOST("Most played"), LEAST("Least played"), TITLE("Title A-Z") }
 
@@ -23,6 +23,8 @@ sealed interface Ask {
     class Heart(val id: String) : Ask
     class Favorites(val only: Boolean) : Ask
     class Sort(val order: SongOrder) : Ask
+    object Tunings : Ask
+    class Filter(val name: String?) : Ask
     class Do(val task: String) : Ask
     class Practise(val piece: Int) : Ask
     class PlayAll(val explore: Boolean) : Ask
@@ -46,7 +48,8 @@ sealed interface Ask {
 private fun clock(t: Double) = "%d:%02d".fill((t / 60).toInt(), (t % 60).toInt())
 
 /** Home: one thing to do today, then everything the account owns. */
-class Home(private val favorites: Boolean = false, private val order: SongOrder = SongOrder.DEFAULT) {
+class Home(private val favorites: Boolean = false, private val order: SongOrder = SongOrder.DEFAULT,
+    private val tuning: String? = null, private val choices: List<String> = emptyList(), private val expanded: Boolean = false) {
     fun draw(ui: Ui, songs: List<SongCard>, today: List<Task>, account: String?, cable: String, note: String?, arcade: String = ""): Ask? {
         val u = ui.unit
         var ask: Ask? = null
@@ -94,8 +97,24 @@ class Home(private val favorites: Boolean = false, private val order: SongOrder 
             if (ui.button("arcade", "Play", Box(door.right - 230 * u, door.y + 26 * u, 200 * u, 64 * u), Ui.Look.MAIN, size = 22f, says = "Arcade. $arcade")) ask = Ask.Arcade
             y = door.bottom + 30 * u
             ui.heading("Your songs", b.x, y, 20f)
+            val label = tuning?.let { "Tuning: $it" } ?: "All tunings"
+            val tw = min(256 * u, b.w - 286 * u)
+            if (ui.button("tunings", if (expanded) "Close tunings" else label, Box(b.right - 112 * u - tw, y - 12 * u, tw, 40 * u),
+                    if (tuning == null) Ui.Look.PLAIN else Ui.Look.MAIN, size = 15f, says = "Filter by tuning, $label")) ask = Ask.Tunings
             if (ui.button("refresh", "Refresh", Box(b.right - 100 * u, y - 10 * u, 100 * u, 38 * u), Ui.Look.QUIET, size = 15f)) ask = Ask.Refresh
             y += 40 * u
+            if (expanded) {
+                val options = listOf<String?>(null) + choices
+                val across = max(1, (b.w / (180 * u)).toInt())
+                val slot = (b.w + 6 * u) / across
+                options.forEachIndexed { index, option ->
+                    val box = Box(b.x + index % across * slot, y + index / across * 50 * u, slot - 6 * u, 44 * u)
+                    val name = option ?: "All tunings"
+                    if (ui.button("tuning $name", name, box, if (option == tuning) Ui.Look.MAIN else Ui.Look.PLAIN,
+                            size = 15f, says = name + if (option == tuning) ", selected" else "")) ask = Ask.Filter(option)
+                }
+                y += ((options.size + across - 1) / across * 50 + 10) * u
+            }
             val controls = listOf("All songs", "Favorites") + SongOrder.entries.map { it.label }
             val columns = if (b.w >= 750 * u) 6 else 3
             val cell = (b.w + 6 * u) / columns
@@ -107,7 +126,10 @@ class Home(private val favorites: Boolean = false, private val order: SongOrder 
                     ask = if (i < 2) Ask.Favorites(i == 1) else Ask.Sort(SongOrder.entries[i - 2])
             }
             y += (controls.size / columns * 50 + 10) * u
-            if (favorites && songs.isEmpty()) {
+            if (tuning != null && songs.isEmpty()) {
+                if (ui.button("clear tuning", "No matches for $tuning. Show all tunings", Box(b.x, y, b.w, 48 * u))) ask = Ask.Filter(null)
+                y += 62 * u
+            } else if (favorites && songs.isEmpty()) {
                 val hint = "No favorites here yet. Select All songs and tap a heart to add a song."
                 ui.tell("empty favorites", hint, Box(b.x, y, b.w, 44 * u))
                 y += ui.words(hint, b.x, y, b.w, 17f, Colours.PALE) + 16 * u
@@ -116,7 +138,7 @@ class Home(private val favorites: Boolean = false, private val order: SongOrder 
             val wide = 236 * u
             val n = max(1, ((b.w + 18 * u) / (wide + 18 * u)).toInt())
             val w = (b.w - (n - 1) * 18 * u) / n
-            val h = w * 0.62f + 130 * u
+            val h = w * 0.62f + 176 * u
             songs.forEachIndexed { k, s ->
                 val c = Box(b.x + (k % n) * (w + 18 * u), y + (k / n) * (h + 18 * u), w, h)
                 val plays = if (s.plays == 1) "1 play" else "${s.plays} plays"
@@ -135,7 +157,9 @@ class Home(private val favorites: Boolean = false, private val order: SongOrder 
     private fun card(ui: Ui, s: SongCard, b: Box, plays: String): Boolean {
         val u = ui.unit
         val id = "song ${s.id}"
-        val used = ui.hit(id, b, Role.ITEM, "${s.title}, ${s.artist}, $plays", s.state ?: if (s.learned > 0) "${(s.learned * 100).toInt()} percent learned" else "", usable = true)
+        val tunings = s.tunings.joinToString(" / ").ifEmpty { "Tuning unknown" }
+        val description = listOfNotNull(s.title, s.artist.ifBlank { null }, tunings, plays, if (s.published) "Arkiv ID: ${s.id}" else null)
+        val used = ui.hit(id, b, Role.ITEM, description.joinToString(", "), s.state ?: if (s.learned > 0) "${(s.learned * 100).toInt()} percent learned" else "", usable = true)
         val lift = if (ui.over(b)) 1f else 0f
         ui.panel(b, Colours.GLASS, 0.70f + 0.2f * lift, Colours.INK, 0.85f, corner = 14f, edge = 0.22f + 0.6f * lift)
         ui.ring(id, b, 14f)
@@ -143,7 +167,12 @@ class Home(private val favorites: Boolean = false, private val order: SongOrder 
         if (s.cover > 0) { val d = art.h; ui.panel(art, Colours.INK, 1f, corner = 8f); ui.picture(s.cover, Box(art.x + (art.w - d) / 2, art.y, d, d)) } else pattern(ui, art, s.id.hashCode())
         if (s.state != null) ui.panel(art, Colours.INK, 0.62f, corner = 8f)
         ui.text(s.title, b.x + 14 * u, art.bottom + 11 * u, 18f, Colours.WHITE, if (s.state == null) 1f else 0.6f, bold = true, most = b.w - 28 * u)
-        ui.text(s.state ?: s.artist, b.x + 14 * u, art.bottom + 38 * u, 14f, if (s.state == null) Colours.PALE else Colours.GOLD, most = b.w - 80 * u)
+        ui.text(s.state ?: s.artist.ifBlank { "Guitar" }, b.x + 14 * u, art.bottom + 38 * u, 14f, if (s.state == null) Colours.PALE else Colours.GOLD, most = b.w - if (s.length > 0) 80 * u else 28 * u)
+        ui.text(tunings, b.x + 14 * u, art.bottom + 60 * u, 16f, if (s.tunings.isEmpty()) Colours.DIM else Colours.GOOD, bold = true, most = b.w - 28 * u)
+        if (s.published) {
+            val entity = if (s.id.length <= 19) s.id else s.id.take(10) + "…" + s.id.takeLast(8)
+            ui.text("Arkiv ID: $entity", b.x + 14 * u, art.bottom + 85 * u, 13f, Colours.DIM, most = b.w - 28 * u)
+        }
         if (s.length > 0) ui.text(clock(s.length), b.right - 14 * u, art.bottom + 38 * u, 14f, Colours.DIM, align = 1f)
         val bar = Box(b.x + 14 * u, b.bottom - 10 * u, b.w - 28 * u, 3 * u)
         if (s.learned > 0) { ui.panel(bar, Colours.GLASS, 1f, corner = 2f); ui.panel(bar.left(bar.w * s.learned), Colours.GOOD, 1f, corner = 2f) }

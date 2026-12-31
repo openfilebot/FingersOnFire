@@ -35,6 +35,8 @@ class Blind : Gfx {
 }
 
 class SampleSource(private val decoder: Decoder) : Source {
+    var browseSong: ((String, Boolean) -> Opened)? = null
+    override fun browse(id: String, rate: Int, needCover: Boolean) = browseSong?.invoke(id, needCover) ?: open(id, rate)
     val coverReads = ArrayList<String>()
     var artwork: ByteArray? = null
     override fun cover(id: String): fingersonfire.model.Picture? {
@@ -57,7 +59,13 @@ class World(val g: Gfx = Blind(), override val store: MapStore = MapStore(), ove
     override val rate = 48_000; override val pictures = PICTURES; override val writer = AwtWriter; override var cable = "Real Tone Cable ready"; override var cableReady = true; override var canHear = true
     var unasked = false; override val cableThere get() = cableReady || unasked
     override val output = ClockMap(rate); override val input = ClockMap(rate); var today = 100L; var delayMs = 0.0
-    override fun work(job: () -> Unit) { worked = true; if (apart) kotlin.concurrent.thread(isDaemon = true) { job() } else job() }; override fun day() = today; var ears = false; override fun listen(on: Boolean) { ears = on }; var apart = false; val visits = ArrayList<String>(); override fun visit(address: String) = visits.add(address); override var wallet = WalletLink(store, "", { throw java.io.IOException() }); override fun privacy() = "Private."; override fun notices() = "Notices."; override val reports = "help@example.invalid"
+    var deferred: MutableList<() -> Unit>? = null
+    override fun work(job: () -> Unit) {
+        worked = true
+        deferred?.let { it.add(job); return }
+        if (apart) kotlin.concurrent.thread(isDaemon = true) { job() } else job()
+    }
+    override fun day() = today; var ears = false; override fun listen(on: Boolean) { ears = on }; var apart = false; val visits = ArrayList<String>(); override fun visit(address: String) = visits.add(address); override var wallet = WalletLink(store, "", { throw java.io.IOException() }); override fun privacy() = "Private."; override fun notices() = "Notices."; override val reports = "help@example.invalid"
     init { if (known) store.write("met", "1") }
     val game = Game(g, this).also { if (checked) it.stringsChecked += listOf(false, true) }; private val out = FloatArray(BLOCK * 2); var frame = 0L; var guitarist: SimPlayer? = null; var louder = 1f
     /** What the player's hands add: sound from input frame on. */
@@ -291,6 +299,57 @@ val neckTest = suite("neck") {
 val gameTest = suite("game") {
     fun world(name: String, body: World.() -> Unit) = case(name) { World().body() }
     fun World.toSong() { run(0.1); press("song song"); run(0.1); same(true, has("play"), "the song's page") }
+    fun World.pendingAudio(decode: () -> Unit = {}): MutableList<() -> Unit> {
+        source.artwork = SampleSong.cover
+        source.cards = source.cards + SongCard("other", "Other", "", 38.0, null)
+        run(0.3)
+        val jobs = ArrayList<() -> Unit>()
+        source.browseSong = { id, needCover ->
+            check(!needCover) { "artwork already on the shelf was requested again" }
+            deferred = jobs
+            Songs.browse(Feedpak.open(SampleSong.bytes), rate, Decoder { bytes, name ->
+                if (id == "song") decode()
+                SampleSong.decoder.decode(bytes, name)
+            }, null)
+        }
+        toSong()
+        same("Preparing audio", says("news"))
+        same(1, jobs.size)
+        return jobs
+    }
+    world("fast load: a playable page precedes decoding and an early Play starts exactly once") {
+        var count = 0
+        val jobs = pendingAudio { count++ }
+        same(0, count); press("part bass"); press("play")
+        same(true, has("give up")); same(false, game.playing); same(0, Catalog(store).plays("song"))
+        deferred = null; jobs.single()(); run(0.25)
+        same(true, game.playing); same(1, count); same(1, Catalog(store).plays("song"))
+        same("bass", game.play!!.part.info.id)
+    }
+    world("fast load: Stop cancels autoplay and returning reuses the prepared audio") {
+        var count = 0
+        val jobs = pendingAudio { count++ }
+        press("play"); press("give up"); press("back")
+        deferred = null; jobs.single()(); run(0.2)
+        same(false, game.playing); same(0, Catalog(store).plays("song"))
+        toSong(); press("play"); run(0.2); same(true, game.playing); same(1, count)
+    }
+    world("fast load: backing out and selecting another song discards the queued decode") {
+        var count = 0
+        val jobs = pendingAudio { count++ }
+        press("play"); press("back"); deferred = null; press("song other"); run(0.1)
+        same(2, jobs.size); jobs[0](); run(0.1)
+        same(0, count); same(false, game.playing)
+        deferred = null; jobs[1](); run(0.1); press("play"); run(0.2)
+        same(true, game.playing); same(1, Catalog(store).plays("other")); same(0, Catalog(store).plays("song"))
+    }
+    world("fast load: failed audio stays on the song page and Play retries") {
+        var count = 0
+        val jobs = pendingAudio { if (++count == 1) throw FormatException("Audio error") }
+        press("play"); deferred = null; jobs.single()(); run(0.1)
+        same("Audio error", says("news")); same(false, game.playing)
+        press("play"); run(0.2); same(true, game.playing); same(2, count)
+    }
     world("song storage: home restores artwork once without opening locked or playable songs") {
         source.artwork = SampleSong.cover
         source.fail = "should not open the song"
@@ -301,6 +360,13 @@ val gameTest = suite("game") {
         same(listOf("song"), source.coverReads)
         press("refresh"); run(0.5)
         same(listOf("song", "song"), source.coverReads)
+    }
+    world("catalog tuning picker filters and clears without opening a song") {
+        run(0.1)
+        press("tunings"); press("tuning Standard")
+        same(false, has("song song")); same(true, has("song night-drive"))
+        press("tunings"); press("tuning All tunings")
+        same(true, has("song song")); same(0, Catalog(store).plays("song"))
     }
     world("catalog hearts filter the shelf without opening a song; only play and replay count") {
         run(0.1)

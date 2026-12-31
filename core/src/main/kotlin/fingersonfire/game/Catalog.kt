@@ -17,6 +17,18 @@ internal class Catalog(private val store: Store) {
         private set
     var order = SongOrder.DEFAULT
         private set
+    var tuning: String? = null
+        private set
+    var choices: List<String> = emptyList()
+        private set
+    private val local = HashMap<String, List<String>>()
+    fun resetTunings() { local.clear(); previous = null }
+    fun updateTunings(values: Map<String, List<String>>) {
+        local.putAll(values)
+        previous = null
+    }
+    fun tunings(card: SongCard) = local[card.id] ?: card.tunings
+    fun filter(value: String?) { tuning = value; previous = null }
 
     init {
         val data = try { Json.parse((store.read("catalog") ?: "{}").toByteArray()).obj() }
@@ -48,7 +60,15 @@ internal class Catalog(private val store: Store) {
     fun select(all: List<SongCard>): List<SongCard> {
         if (previous == all) return visible
         previous = all
-        val songs = if (favorites) all.filter { liked(it.id) } else all
+        val available = all.flatMap { tunings(it).ifEmpty { listOf("Unknown") } }.distinct()
+        choices = available.sortedWith(compareBy<String> { it == "Unknown" }.thenBy { it != "Standard" }.thenBy { it })
+        val songs = all.filter { card ->
+            (!favorites || liked(card.id)) && when (val wanted = tuning) {
+                null -> true
+                "Unknown" -> tunings(card).isEmpty()
+                else -> wanted in tunings(card)
+            }
+        }
         val title = compareBy<SongCard, String>(String.CASE_INSENSITIVE_ORDER) { it.title }.thenBy { it.id }
         visible = when (order) {
             SongOrder.DEFAULT -> songs

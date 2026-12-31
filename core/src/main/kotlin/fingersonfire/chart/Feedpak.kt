@@ -1,16 +1,18 @@
 package fingersonfire.chart
 
 import java.io.File
+import java.io.IOException
+import java.util.zip.CRC32
 import java.util.zip.ZipFile
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.round
 
 /**
- * A feedpak song held in memory. Everything is found through manifest.yaml, never by file name. The
+ * A feedpak song in memory or on disk. Everything is found through manifest.yaml, never by file name. The
  * reading rules follow quickRS's reader; see docs/3-ANALYSIS.md.
  */
-class Feedpak private constructor(private val zip: Zip, private val top: String, private val manifest: Map<String, Any?>) {
+class Feedpak private constructor(private val names: Set<String>, private val top: String, private val manifest: Map<String, Any?>, private val read: (String) -> ByteArray) {
     val title = manifest["title"].text()
     val artist = manifest["artist"].text()
     val album = manifest["album"].text()
@@ -25,11 +27,11 @@ class Feedpak private constructor(private val zip: Zip, private val top: String,
     private val parsed = HashMap<String, Any?>()
     private var parsedBytes = 0L
 
-    fun has(path: String) = safe(path) && top + path in zip.names
+    fun has(path: String) = safe(path) && top + path in names
 
     fun bytes(path: String): ByteArray {
         if (!safe(path)) bad("The song names an unsafe path: $path")
-        return zip.read(top + path)
+        return read(top + path)
     }
 
     fun cover(): ByteArray? = manifest["cover"].text().takeIf { has(it) }?.let { bytes(it) }
@@ -64,27 +66,39 @@ class Feedpak private constructor(private val zip: Zip, private val top: String,
                 problem = when {
                     tuning.size > Lanes.COUNT -> strings(tuning.size)
                     !safe(file) -> "This part's file has an unsafe name."
-                    top + file !in zip.names -> "This part's file is missing from the song."
+                    top + file !in names -> "This part's file is missing from the song."
                     else -> null
                 },
             )
         }
     }
 
-    /**
-     * One part. [mastery] from 0 to 1 picks each phrase's difficulty, when the chart has levels; 1 is
-     * every note.
-     */
+    /** Most packages carry offsets in the manifest. Older charts may specify them in the part. */
+    fun arrangements(): List<PartInfo> = parts.mapNotNull { info ->
+        if (info.problem != null) return@mapNotNull null
+        val entry = manifest["arrangements"].objects().first { it["file"].text() == info.file }
+        if (entry["tuning"].list().isNotEmpty()) return@mapNotNull info
+        try {
+            val offsets = json(info.file).obj()["tuning"]
+            if (offsets.list().isEmpty()) null else info.copy(tuning = tuning(offsets))
+        } catch (_: FormatException) { null }
+    }
+
+    private fun fixed(info: PartInfo, data: Map<String, Any?>): PartInfo {
+        val entry = manifest["arrangements"].objects().first { it["file"].text() == info.file }
+        return info.copy(
+            tuning = if (entry["tuning"].list().isNotEmpty()) info.tuning else tuning(data["tuning"]),
+            capo = if ("capo" in entry) info.capo else data["capo"].int().coerceIn(0, MAX_FRET),
+            cents = if ("centOffset" in entry) info.cents else cents(data["centOffset"]),
+        )
+    }
+
+    /** One part. [mastery] from 0 to 1 picks the difficulty, where the chart has levels. */
     fun load(info: PartInfo, mastery: Double = 1.0): Part {
         info.problem?.let { bad(it) }
         val chart = json(info.file) as? Map<*, *> ?: bad("${info.name}: the chart is damaged")
         val data = chart.obj()
-        val entry = manifest["arrangements"].objects().first { it["file"].text() == info.file }
-        val fixed = info.copy(
-            tuning = if (entry["tuning"] is List<*>) info.tuning else tuning(data["tuning"]),
-            capo = if ("capo" in entry) info.capo else data["capo"].int().coerceIn(0, MAX_FRET),
-            cents = if ("centOffset" in entry) info.cents else cents(data["centOffset"]),
-        )
+        val fixed = fixed(info, data)
         val own = data["rocksmith"].obj()
         val (beats, sections) = timeline(own)
         val templates = data["templates"].list().map { template(it.obj()) }
@@ -269,26 +283,51 @@ class Feedpak private constructor(private val zip: Zip, private val top: String,
             return m.obj()
         }
 
-        /** Read just two bounded members from disk, without loading the audio or the charts. */
-        fun cover(file: File): ByteArray? = ZipFile(file).use { zip ->
-            fun member(name: String, limit: Int): ByteArray? {
-                val entry = zip.getEntry(name) ?: return null
-                if (entry.size !in 1L..limit.toLong()) return null
-                return zip.getInputStream(entry).use { input ->
-                    val bytes = ByteArray(entry.size.toInt())
-                    java.io.DataInputStream(input).readFully(bytes)
-                    bytes.takeIf { input.read() == -1 }
-                }
+        private fun ZipFile.member(name: String, limit: Long): ByteArray {
+            val entry = getEntry(name) ?: bad("$name is missing")
+            if (entry.size !in 0L..limit || entry.size > entry.compressedSize * 1032 + 64) bad("$name is too large")
+            return getInputStream(entry).use { input ->
+                val bytes = ByteArray(entry.size.toInt())
+                java.io.DataInputStream(input).readFully(bytes)
+                if (input.read() != -1 || CRC32().apply { update(bytes) }.value != entry.crc) bad("$name is damaged")
+                bytes
             }
-            val top = root(zip.entries().asSequence().map { it.name }.toSet())
-            val path = manifest(member(top + MANIFEST, 1 shl 20) ?: return null)["cover"].text()
-            if (safe(path)) member(top + path, 12 shl 20) else null
+        }
+
+        private fun <T> archive(file: File, read: (ZipFile) -> T): T = try {
+            ZipFile(file).use(read)
+        } catch (e: IOException) {
+            throw FormatException("The saved song could not be read.", e)
+        }
+
+        private fun ZipFile.files(): Set<String> {
+            val names = HashSet<String>()
+            for (entry in entries()) {
+                if (entry.isDirectory) continue
+                if (!names.add(entry.name)) bad("A file is in the song twice")
+            }
+            return names
+        }
+
+        /** Read just two bounded members from disk, without loading audio or charts. */
+        fun cover(file: File): ByteArray? = archive(file) { zip ->
+            val top = root(zip.files())
+            val path = manifest(zip.member(top + MANIFEST, Limits.YAML_BYTES.toLong()))["cover"].text()
+            if (safe(path) && zip.getEntry(top + path) != null) zip.member(top + path, 12L shl 20) else null
+        }
+
+        /** Reopen only for the requested member. No descriptor is held across screens or worker jobs. */
+        fun open(file: File): Feedpak = archive(file) { zip ->
+            val names = zip.files()
+            val top = root(names)
+            val info = manifest(zip.member(top + MANIFEST, Limits.YAML_BYTES.toLong()))
+            Feedpak(names, top, info) { name -> archive(file) { it.member(name, Limits.ZIP_MEMBER) } }
         }
 
         fun open(bytes: ByteArray): Feedpak {
             val zip = Zip.open(bytes)
             val top = root(zip.names)
-            return Feedpak(zip, top, manifest(zip.read(top + MANIFEST)))
+            return Feedpak(zip.names, top, manifest(zip.read(top + MANIFEST)), zip::read)
         }
 
         private const val MANIFEST = "manifest.yaml"

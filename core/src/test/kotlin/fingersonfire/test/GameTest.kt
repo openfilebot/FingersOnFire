@@ -33,6 +33,20 @@ val toneTest = suite("tone") {
 }
 
 val progressTest = suite("progress") {
+    case("catalog tuning combines with hearts and play order, including multi-part songs") {
+        val c = Catalog(MapStore())
+        val songs = listOf("a", "b", "c").map { fingersonfire.ui.SongCard(it, it, "", 0.0, null) }
+        fun ids() = c.select(songs).map { it.id }
+        c.filter("Drop D"); same(emptyList<String>(), ids())
+        c.updateTunings(mapOf("a" to listOf("Standard", "Drop D"), "b" to listOf("Drop D")))
+        c.played("b"); c.sort(fingersonfire.ui.SongOrder.MOST)
+        same(listOf("b", "a"), ids())
+        same(listOf("Standard", "Drop D", "Unknown"), c.choices)
+        c.toggle("a"); c.showFavorites(true); same(listOf("a"), ids())
+        c.filter("Standard"); same(listOf("a"), ids())
+        c.filter("Unknown"); c.showFavorites(false); same(listOf("c"), ids())
+        c.filter(null); same(listOf("b", "a", "c"), ids())
+    }
     case("catalog orders all and favorite songs, persists counts and honors the current shelf") {
         val store = MapStore()
         val c = Catalog(store)

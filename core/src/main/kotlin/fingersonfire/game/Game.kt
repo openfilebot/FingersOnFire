@@ -114,7 +114,7 @@ class Game(g: Gfx, private val host: Host) {
         }
         ui.begin(width, height, d.settings.textSize)
         if (at != At.PLAY) d.g.begin(0, width, height, floatArrayOf(0.02f, 0.015f, 0.05f, 1f))
-        val busy = d.busy
+        val busy = d.busy ?: if (afterAudio != null) "Preparing audio" else null
         when (at) {
             At.HOME -> home(busy != null)
             At.SONG -> page(busy != null)
@@ -143,7 +143,9 @@ class Game(g: Gfx, private val host: Host) {
         ui.panel(Box(b.x + 16 * u + (b.w - 112 * u) * k, b.bottom - 9 * u, 80 * u, 3 * u), Colours.HOT, 1f, corner = 2f)
         ui.text(what, b.x + 20 * u, b.y + 15 * u, 17f, Colours.WHITE, bold = true, most = b.w - 130 * u)
         ui.tell("busy", what, b)
-        if (stop && ui.button("give up", "Stop", Box(b.right - 92 * u, b.y + 8 * u, 80 * u, 40 * u), Ui.Look.QUIET, size = 15f)) { host.wallet.stop(); d.giveUp() }
+        if (stop && ui.button("give up", "Stop", Box(b.right - 92 * u, b.y + 8 * u, 80 * u, 40 * u), Ui.Look.QUIET, size = 15f)) {
+            if (afterAudio != null) afterAudio = null else { host.wallet.stop(); d.giveUp() }
+        }
     }
 
     private fun hear(x: FloatArray, n: Int, lost: Long) {
@@ -167,6 +169,7 @@ class Game(g: Gfx, private val host: Host) {
         d.away(null, {}) { refreshing = false }
     }
 
+    private var choosingTuning = false
     private fun home(busy: Boolean) {
         val s = host.source
         if (NightDrive.ID !in covers) covers[NightDrive.ID] = NightDrive.cover().let { d.g.texture(it.width, it.height, it.rgba) }
@@ -175,15 +178,18 @@ class Game(g: Gfx, private val host: Host) {
         val catalog = d.catalog
         val cards = catalog.select(all).map { c ->
             SongCard(c.id, c.title, c.artist, c.length, c.state, covers[c.id] ?: 0, d.progress.learned(c.id),
-                c.sample, c.owner, catalog.liked(c.id), catalog.plays(c.id))
+                c.sample, c.owner, catalog.liked(c.id), catalog.plays(c.id), catalog.tunings(c), c.published)
         }
-        val ask = Home(catalog.favorites, catalog.order).draw(ui, cards, today, s.account, host.cable, d.note ?: s.note, all.firstOrNull { it.id == d.scores.song && it.state == null }.let { c -> if (c == null) "Four levels, and a table for each." else "Last time: ${c.title}, ${d.scores.level.label}." }) ?: return
+        val view = Home(catalog.favorites, catalog.order, catalog.tuning, catalog.choices, choosingTuning)
+        val ask = view.draw(ui, cards, today, s.account, host.cable, d.note ?: s.note, all.firstOrNull { it.id == d.scores.song && it.state == null }.let { c -> if (c == null) "Four levels, and a table for each." else "Last time: ${c.title}, ${d.scores.level.label}." }) ?: return
         if (busy) return
         when (ask) {
             is Ask.Song -> open(ask.id) {}
             is Ask.Heart -> catalog.toggle(ask.id)
             is Ask.Favorites -> catalog.showFavorites(ask.only)
             is Ask.Sort -> catalog.sort(ask.order)
+            Ask.Tunings -> choosingTuning = !choosingTuning
+            is Ask.Filter -> { catalog.filter(ask.name); choosingTuning = false }
             is Ask.Do -> begin(ask.task)
             Ask.Jam -> jamming()
             Ask.Tune -> tune(false, null, At.HOME, null)
@@ -203,7 +209,7 @@ class Game(g: Gfx, private val host: Host) {
 
     private fun reporting() {
         val r = report ?: return run { at = At.HOME }
-        when (ReportScreen().draw(ui, r.title, r.by, host.reports.isNotEmpty(), d.note)) {
+        when (ReportScreen().draw(ui, r.title, r.by, host.reports.isNotEmpty(), d.note, r.id.takeIf { r.from == At.SONG })) {
             ReportScreen.Wish.BACK -> { d.note = null; at = r.from }
             ReportScreen.Wish.HIDE -> gone(r.id, r)
             ReportScreen.Wish.HIDE_ALL -> gone(if (r.owner.isEmpty()) r.id else "by ${r.owner}", r)
@@ -274,10 +280,18 @@ class Game(g: Gfx, private val host: Host) {
 
     // ---- a song
     /** The account's songs, and the one everyone has. */
-    private val demo = SongCard(NightDrive.ID, NightDrive.TITLE, NightDrive.ARTIST, NightDrive.LENGTH, null, sample = true)
+    private val demo = SongCard(NightDrive.ID, NightDrive.TITLE, NightDrive.ARTIST, NightDrive.LENGTH, null, sample = true, tunings = listOf("Standard"))
     private fun songs() = host.source.cards.filter { !d.hides(it.id, it.owner) } + demo
 
     private var song: Opened? = null
+        set(value) {
+            if (field?.plain !== value?.plain) {
+                preparing = null
+                afterAudio = null
+                audioError = null
+            }
+            field = value
+        }
     private var songId = ""
     private var part = 0
     private var notes = 1f
@@ -289,6 +303,10 @@ class Game(g: Gfx, private val host: Host) {
     /** A new index can reuse a record key with a new piece, or revoke access. */
     private fun resetShelf(cards: List<SongCard>) {
         coverShelf = cards
+        d.catalog.resetTunings()
+        if (cards.isNotEmpty()) d.away(null, { host.source.localTunings() }) { found ->
+            if (host.source.cards === cards) d.catalog.updateTunings(found)
+        }
         missingArt.clear()
         for (id in covers.keys.filter { it != NightDrive.ID }) covers.remove(id)?.let(d.g::free)
         if (songId != NightDrive.ID) { songId = ""; song = null }
@@ -329,16 +347,21 @@ class Game(g: Gfx, private val host: Host) {
         if (card.state != null) { d.note = "${card.title}: ${card.state}."; return }
         news = null
         song?.takeIf { id == songId }?.let { at = At.SONG; then(it); return }
-        d.away("Opening ${card.title}", { if (id == NightDrive.ID) NightDrive.open(d.rate) else host.source.open(id, d.rate) }) { s ->
+        val needCover = id !in covers
+        val shelf = host.source.cards
+        d.away("Opening ${card.title}", { if (id == NightDrive.ID) NightDrive.browse(d.rate, needCover) else host.source.browse(id, d.rate, needCover) }) { s ->
+            if (id != NightDrive.ID && shelf !== host.source.cards) return@away
             if (s.parts.isEmpty()) { d.note = s.refused.firstOrNull()?.second ?: "This song has no part for guitar or bass."; return@away }
             song = s
             songId = id
+            d.catalog.updateTunings(mapOf(id to s.parts.sortedBy { it.info.bass }.map { Words.tuning(it.info.tuning, it.info.bass) }.distinct()))
             notes = 1f
             part = s.parts.indices.maxByOrNull { k -> s.parts[k].info.let { p -> (if (p.id == "lead") 2 else 0) + if (p.bass) 0 else 1 } }!!
             s.cover?.let { if (id !in covers) covers[id] = d.g.texture(it.width, it.height, it.rgba) }
             d.met[id] = s.title to s.parts
             s.parts.forEachIndexed { k, p -> d.progress.part(id, p.info.id, s.title, p.info.name, s.maps[k].pieces.size, p.strikes.size) }
             at = At.SONG
+            prepare(s)
             then(s)
         }
     }
@@ -351,10 +374,11 @@ class Game(g: Gfx, private val host: Host) {
         val shown = map.pieces.mapNotNull { x -> done[x.name]?.let { x to SongPage.Progress(it.memory, it.best, it.speed) } }.toMap()
         val parts = s.parts.map { Triple(it.info.id, it.info.name, null as String?) } + s.refused.map { (n, why) -> Triple("no $n", n, why) }
 
-        val ask = SongPage().draw(ui, s.title, s.artist, covers[songId] ?: 0, parts, p.info.id, p, map, shown, host.day(), news ?: d.note, Words.tuning(p), notes, songId != NightDrive.ID, s.by) ?: return
-        if (busy) return
+        val status = audioError ?: news ?: d.note ?: if (!s.ready) "Preparing audio" else null
+        val ask = SongPage().draw(ui, s.title, s.artist, covers[songId] ?: 0, parts, p.info.id, p, map, shown, host.day(), status, Words.tuning(p), notes, songId != NightDrive.ID, s.by) ?: return
+        if (busy && !(afterAudio != null && ask == Ask.Back)) return
         when (ask) {
-            Ask.Back -> { news = null; d.note = null; tasks = null; at = At.HOME }
+            Ask.Back -> { afterAudio = null; news = null; d.note = null; tasks = null; at = At.HOME }
             is Ask.PartOf -> { part = s.parts.indexOfFirst { it.info.id == ask.id }.coerceAtLeast(0); news = null }
             is Ask.Practise -> practise(ask.piece)
             is Ask.PlayAll -> through(ask.explore)
@@ -392,8 +416,49 @@ class Game(g: Gfx, private val host: Host) {
         start(At.SONG) { Play(d, s, songId, part, p, if (explore) 0.0 else a, p.length, null, true, explore, 1.0, from ?: a, notes > 0.95f) }
     }
 
+    // Serialize large mixes. Skip obsolete queued jobs; never interrupt a running platform codec.
+    private val audioLane = Any()
+    @Volatile private var preparing: Opened? = null
+    private var afterAudio: (() -> Unit)? = null
+    private var audioError: String? = null
+
+    private fun prepare(selected: Opened) {
+        val base = selected.plain
+        if (base.ready || preparing === base) return
+        audioError = null
+        preparing = base
+        d.away(null, {
+            try {
+                synchronized(audioLane) { if (preparing === base) base.prepare() }
+                null
+            } catch (e: fingersonfire.chart.FormatException) {
+                e.message ?: "The song's sound could not be opened."
+            } catch (_: OutOfMemoryError) {
+                "Not enough memory for this song's audio."
+            } catch (_: Exception) {
+                "The song's audio could not be prepared."
+            }
+        }) { failure ->
+            if (preparing !== base || song?.plain !== base) return@away
+            preparing = null
+            audioError = failure
+            val next = afterAudio
+            afterAudio = null
+            if (failure == null && base.ready && next != null) starting = next
+        }
+    }
+
     private var starting: (() -> Unit)? = null
-    private fun start(back: At, make: () -> Play) { starting = { leave(); play = make(); playFrom = back; at = At.PLAY; news = null; d.note = null } }
+    private fun start(back: At, make: () -> Play) {
+        val selected = if (back == At.JAM) null else song
+        val launch = {
+            if (selected == null || selected === song) {
+                leave(); play = make(); playFrom = back; at = At.PLAY; news = null; d.note = null
+            }
+        }
+        if (selected == null || selected.ready) starting = launch
+        else { afterAudio = launch; prepare(selected) }
+    }
 
     private fun leave() { play?.close(); play = null }
 
@@ -439,9 +504,14 @@ class Game(g: Gfx, private val host: Host) {
             songs().filter { it.state == null }.map { SongCard(it.id, it.title, it.artist, it.length, null, covers[it.id] ?: 0) }, lobbySong, s?.title ?: card?.title.orEmpty(), s?.artist ?: card?.artist.orEmpty(),
             s?.parts?.map { it.info.id to it.info.name } ?: emptyList(), p?.info?.id.orEmpty(),
             Level.entries.map { l -> Lobby.Choice(l.label, parts?.get(l.ordinal)?.let { "${it.strikes.size} notes" } ?: "", best(l)?.stars ?: 0, best(l)?.points ?: 0) }, c.level.ordinal,
-            if (chosen == null || p == null) emptyList() else Table.of(c.of(songId, p.info.id, c.level, byKeys), Arcade.most(chosen)), byKeys, c.noFail, tuning, c::stars, d.note, chosen != null && !busy, d.seconds,
+            if (chosen == null || p == null) emptyList() else Table.of(c.of(songId, p.info.id, c.level, byKeys), Arcade.most(chosen)), byKeys, c.noFail, tuning, c::stars, audioError ?: d.note ?: if (s?.ready == false) "Preparing audio" else null, chosen != null && !busy, d.seconds,
         )
-        when (val w = ArcadeScreen().draw(ui, v)) {
+        val w = ArcadeScreen().draw(ui, v)
+        if (afterAudio != null) {
+            if (w != ArcadeScreen.Wish.Back && w !is ArcadeScreen.Wish.Song) return
+            afterAudio = null
+        }
+        when (w) {
             ArcadeScreen.Wish.Back -> { d.giveUp(); d.note = null; tasks = null; news = null; at = if (lobbyFrom == At.SONG && s != null) At.SONG else At.HOME }
             ArcadeScreen.Wish.Learn -> if (s != null) { d.note = null; at = At.SONG }
             is ArcadeScreen.Wish.Song -> { d.giveUp(); toLobby(w.id) }
