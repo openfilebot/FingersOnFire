@@ -58,6 +58,23 @@ class ChartGrades(override val size: Int) : AbstractList<Grade?>() {
     }
 }
 
+/** One entry per display: the rival can disappear without the points changing. */
+internal class ScoreText {
+    private var lastPoints = 0L
+    private var lastPlus = false
+    private var text = ""
+
+    fun label(points: Long, leadingPlus: Boolean = false): String {
+        if (text.isEmpty() || points != lastPoints || leadingPlus != lastPlus) {
+            val grouped = "%,d".fill(points)
+            text = if (leadingPlus) "+$grouped" else grouped
+            lastPoints = points
+            lastPlus = leadingPlus
+        }
+        return text
+    }
+}
+
 /** Drawing-thread text only. Preserve truncation even during negative lead-in. */
 internal class ChartTimeText {
     private var minutes = 0
@@ -97,6 +114,8 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
 
     val road get() = highway
     internal val chartTime = ChartTimeText()
+    private val playerScore = ScoreText()
+    private val rivalScore = ScoreText()
 
     /** The one effect to show for every hit, or null for the usual choice. */
     var only: String? by highway::show1
@@ -257,7 +276,7 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
             write("${show.streak}", 40 * u, y - 2 * u, 58 * u, hot, slant = 0.12f)
             write("IN A ROW", 42 * u, y - 22 * u, 12 * u, PALE, 0.65f, spacing = 0.12f)
         } else {
-            write("%,d".fill(show.score), 40 * u, y, 34 * u, WHITE, slant = 0.12f)
+            write(playerScore.label(show.score), 40 * u, y, 34 * u, WHITE, slant = 0.12f)
             write("SCORE", 42 * u, y - 22 * u, 12 * u, PALE, 0.65f, spacing = 0.12f)
         }
         if (show.streak > 0 && !show.practising) {
@@ -277,7 +296,7 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
             // Stars filling up, one after the other.
             val b = y + if (show.streak > 0) 186 * u else 70 * u
             for (k in 0 until 5) { val full = (run.stars - k).coerceIn(0f, 1f); write("*", 40 * u + k * 34 * u, b, 24 * u, if (full >= 1f) GOLD else PALE, if (full >= 1f) 1f else 0.16f + 0.34f * full) }
-            write((if (run.rival.isEmpty()) "+" else "") + "%,d".fill(run.rivalPoints), right, y, 28 * u, WHITE, align = 1f, slant = 0.12f)
+            write(rivalScore.label(run.rivalPoints, run.rival.isEmpty()), right, y, 28 * u, WHITE, align = 1f, slant = 0.12f)
             write(if (run.rival.isEmpty()) "TOP OF THE TABLE" else "NEXT: ${run.rival}", right, y - 22 * u, 12 * u, if (run.rival.isEmpty()) GOLD else PALE, 0.8f, 1f, spacing = 0.12f)
         } else {
         write("${(show.speed * 100).toInt()}%", right, y, 34 * u, WHITE, align = 1f, slant = 0.12f)

@@ -12,6 +12,7 @@ import fingersonfire.game.FrameProfile
 import fingersonfire.game.GpuTimer
 import fingersonfire.game.crossedBar
 import fingersonfire.scene.ChartTimeText
+import fingersonfire.scene.ScoreText
 
 private const val RATE = 48_000
 private const val PAIR = 50_000_000L // a pair every 50 ms
@@ -28,6 +29,37 @@ private fun errors(map: ClockMap, n: Int, heard: (Int) -> Double, reported: (Int
 private fun rms(v: List<Double>) = sqrt(v.sumOf { it * it } / v.size)
 
 val timeTest = suite("time") {
+    case("score labels retain grouping and refresh on reset or a rival change") {
+        val player = ScoreText()
+        val rival = ScoreText()
+        val scores = longArrayOf(0, 999, 1000, 1001, 1234567, 0, Long.MAX_VALUE, Long.MIN_VALUE)
+        for (points in scores) {
+            val expected = "%,d".fill(points)
+            same(expected, player.label(points))
+            same(expected, rival.label(points))
+            same("+$expected", rival.label(points, true))
+            same(expected, rival.label(points))
+        }
+        val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
+            ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
+        var lastPlayer = ""
+        var lastRival = ""
+        var changes = 0
+        val start = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(1200) { i ->
+            val a = player.label((i / 12 % 50) * 400L)
+            val b = rival.label(20_000L, i % 600 >= 300)
+            if (a !== lastPlayer) changes++
+            if (b !== lastRival) changes++
+            lastPlayer = a
+            lastRival = b
+        }
+        val used = bean?.let { (it.currentThreadAllocatedBytes - start) / 1200 }
+        println("        score labels changes=$changes bytes/frame=$used")
+        same("19,600", lastPlayer)
+        same("+20,000", lastRival)
+        same(104, changes)
+    }
     case("chart time follows seeks, negative lead-in, minutes and part changes") {
         val clock = ChartTimeText()
         fun original(t: Double, length: Double) = "%d:%02d of %d:%02d".fill(
