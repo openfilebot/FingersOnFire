@@ -60,6 +60,7 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
         }
     }
     private var profiling = false
+    private var queries: ElapsedQueries? = null
 
     /** Told on the drawing thread after each picture, for screen readers. */
     var after: (Game) -> Unit = {}
@@ -114,6 +115,7 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
         pacing.open(view.display?.refreshRate ?: 60f)
         if (game == null) game = make(Gles())
         profiling = Log.isLoggable(PROFILE, Log.DEBUG)
+        queries = if (profiling) ElapsedQueries.open() else null
         game?.profile = null
         if (profiling) Log.d(PROFILE, "renderer=${GLES30.glGetString(GLES30.GL_RENDERER)}")
         Choreographer.getInstance().postVsyncCallback(this)
@@ -123,6 +125,8 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
         Choreographer.getInstance().removeVsyncCallback(this)
         game?.let { publish(it, pacing.refreshHz) }
         if (surface == EGL14.EGL_NO_SURFACE) return
+        queries?.close()
+        queries = null
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
         EGL14.eglDestroySurface(display, surface)
         surface = EGL14.EGL_NO_SURFACE
@@ -136,10 +140,13 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
         if (width == 0 || height == 0) return
         // The moment at which this picture will be seen, on the same clock as the sound's.
         val timeline = data.preferredFrameTimeline
-        if (profiling && g.playing && g.profile == null) g.profile = FrameProfile(300, pacing.refreshHz)
+        if (profiling && g.playing && g.profile == null) g.profile = FrameProfile(300, pacing.refreshHz, queries != null)
         val probe = g.profile
+        val timer = if (probe != null) queries?.timer else null
+        if (probe != null) timer?.begin(probe)
         val cpu = if (probe != null) Debug.threadCpuTimeNanos() else 0L
         g.frame(width, height, timeline.expectedPresentationTimeNanos)
+        timer?.end()
         val swap = if (probe != null) System.nanoTime() else 0L
         if (!EGL14.eglSwapBuffers(display, surface) && EGL14.eglGetError() == EGL14.EGL_CONTEXT_LOST) return lost()
         if (probe != null) {
@@ -158,6 +165,7 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
 
     /** The graphics chip was reset and has forgotten everything: the game starts again with what is stored. */
     private fun lost() {
+        queries = null
         game = null
         surface = EGL14.EGL_NO_SURFACE
         context = EGL14.EGL_NO_CONTEXT

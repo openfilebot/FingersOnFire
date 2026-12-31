@@ -8,6 +8,8 @@ import fingersonfire.chart.*
 import fingersonfire.time.ClockMap
 import fingersonfire.time.SongClock
 import fingersonfire.game.FramePacing
+import fingersonfire.game.FrameProfile
+import fingersonfire.game.GpuTimer
 
 private const val RATE = 48_000
 private const val PAIR = 50_000_000L // a pair every 50 ms
@@ -24,6 +26,49 @@ private fun errors(map: ClockMap, n: Int, heard: (Int) -> Double, reported: (Int
 private fun rms(v: List<Double>) = sqrt(v.sumOf { it * it } / v.size)
 
 val timeTest = suite("time") {
+    case("frame profiler GPU queries never wait, cross windows or count disjoint samples") {
+        val q = object : GpuTimer.Queries {
+            var available = false
+            var invalid = false
+            var starts = 0
+            var ends = 0
+            var reads = 0
+            var ns = 3_000_000L
+            override fun start(slot: Int) { check(starts == ends); starts++ }
+            override fun finish() { ends++; check(starts == ends) }
+            override fun ready(slot: Int) = available
+            override fun elapsedNs(slot: Int): Long { check(available); reads++; return ns }
+            override fun disjoint() = invalid.also { invalid = false }
+        }
+        val timer = GpuTimer(q)
+        fun tick(p: FrameProfile) {
+            timer.begin(p)
+            p.begin(); p.drawing(); p.end()
+            timer.end()
+            p.submitted(1000, 0, 0, 10, 1, 2)
+        }
+        val first = FrameProfile(30, gpuEnabled = true)
+        repeat(8) { tick(first) }
+        check(q.starts == 4 && q.ends == 4 && q.reads == 0)
+        check("gpuElapsed=n/a gpuSamples=0/8" in first.summary())
+        q.available = true
+        tick(first)
+        check("gpuElapsed=3000/3000/3000 gpuSamples=1/9" in first.summary())
+        q.invalid = true
+        repeat(4) { tick(first) }
+        check("gpuSamples=1/13" in first.summary())
+        q.ns = 0xffff_ffffL
+        tick(first)
+        check("gpuSamples=1/14" in first.summary())
+        val published = first.summary()
+        val next = FrameProfile(10, gpuEnabled = true)
+        repeat(4) { tick(next) }
+        check("gpuSamples=0/4" in next.summary())
+        q.ns = 6_000_000L
+        tick(next)
+        check("gpuElapsed=6000/6000/6000 gpuSamples=1/5" in next.summary())
+        same(published, first.summary())
+    }
     case("pacing follows a live 120 to 60 Hz transition without dropping resolution") {
         val pacing = FramePacing()
         pacing.open(120f)

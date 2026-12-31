@@ -1,7 +1,13 @@
 package fingersonfire.game
 
 /** Drawing-thread only. No per-frame samples allocated; publish only after detaching from Game. */
-class FrameProfile(val capacity: Int, refreshHz: Float = 60f) {
+class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolean = false) {
+    private val gpu = if (gpuEnabled) LongArray(capacity) else null
+    private var gpuCount = 0
+
+    internal fun gpuSample(ns: Long) {
+        if (gpu != null && gpuCount < capacity) gpu[gpuCount++] = ns
+    }
     private val update = LongArray(capacity)
     private val draw = LongArray(capacity)
     private val frame = LongArray(capacity)
@@ -73,6 +79,7 @@ class FrameProfile(val capacity: Int, refreshHz: Float = 60f) {
         val base = "n=$count us p50/95/99 update=${us(update)} draw+ui=${us(draw)} game=${us(frame)}"
         if (deviceFrames != count) return base
         return "$base callbackGap=${us(callbackGap, count - 1)} expectedGap=${us(targetGap, count - 1)}" +
+            (if (gpu == null) " gpu=unavailable" else " gpuElapsed=${us(gpu, gpuCount)} gpuSamples=$gpuCount/$count") +
             " longCallbacks=$longCallbacks longExpected=$longTargets" +
             " lateAtEntry=$lateEntry lateDuringDraw=$lateDraw lateDuringSwap=$lateSwap" +
             " cpuThroughSwap=${us(cpu)} swap=${us(swap)} lateSubmit=${lateEntry + lateDraw + lateSwap}"
