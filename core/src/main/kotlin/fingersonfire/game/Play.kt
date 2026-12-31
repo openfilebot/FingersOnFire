@@ -8,6 +8,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import fingersonfire.audio.*
 import fingersonfire.chart.Part
+import fingersonfire.chart.Beat
 import fingersonfire.chart.fill
 import fingersonfire.explore.*
 import fingersonfire.gfx.Lent
@@ -24,6 +25,31 @@ import fingersonfire.scene.Screen
 import fingersonfire.scene.Show
 import fingersonfire.time.SongClock
 import fingersonfire.ui.*
+
+/** Sorted beats. A skip uses only the last bar in (before, t], including ties at t. */
+internal inline fun List<Beat>.crossedBar(before: Double, t: Double, visit: (Double, Double) -> Unit) {
+    if (t <= before) return
+    var lo = 0
+    var hi = size
+    while (lo < hi) {
+        val mid = (lo + hi) ushr 1
+        if (this[mid].time <= t) lo = mid + 1 else hi = mid
+    }
+    if (lo == size) return // No following bar to determine the duration.
+    for (i in lo - 1 downTo 0) {
+        val start = this[i]
+        if (start.time <= before) return
+        if (start.bar < 0) continue
+        for (j in lo until size) {
+            val next = this[j]
+            if (next.bar >= 0) {
+                visit(start.time, next.time - start.time)
+                return
+            }
+        }
+        return
+    }
+}
 
 /** What a song that is on asks of the rest of the game. */
 internal sealed interface Out {
@@ -208,11 +234,8 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
     private fun overdrive(before: Double, t: Double) {
         val score = arcade?.score ?: score
         if (score.at(t)) { show.driving = false; show.driveEnd = t }
-        val bars = part.beats
-        val k = bars.indexOfLast { it.bar >= 0 && it.time <= t }
-        if (k >= 0 && bars[k].time > before && t >= before) {
-            val next = (k + 1 until bars.size).firstOrNull { bars[it].bar >= 0 }
-            if (next != null && score.bar(bars[k].time, bars[next].time - bars[k].time)) { show.driving = true; show.driveAt = bars[k].time }
+        if (score.readyForBar) part.beats.crossedBar(before, t) { start, length ->
+            if (score.bar(start, length)) { show.driving = true; show.driveAt = start }
         }
         show.charge = score.charge
         show.times = score.times

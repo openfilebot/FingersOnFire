@@ -10,6 +10,7 @@ import fingersonfire.time.SongClock
 import fingersonfire.game.FramePacing
 import fingersonfire.game.FrameProfile
 import fingersonfire.game.GpuTimer
+import fingersonfire.game.crossedBar
 
 private const val RATE = 48_000
 private const val PAIR = 50_000_000L // a pair every 50 ms
@@ -26,6 +27,42 @@ private fun errors(map: ClockMap, n: Int, heard: (Int) -> Double, reported: (Int
 private fun rms(v: List<Double>) = sqrt(v.sumOf { it * it } / v.size)
 
 val timeTest = suite("time") {
+    case("overdrive visits only the last crossed bar with a successor") {
+        fun verify(beats: List<Beat>, before: Double, now: Double) {
+            val k = beats.indexOfLast { it.bar >= 0 && it.time <= now }
+            val next = (k + 1 until beats.size).firstOrNull { beats[it].bar >= 0 }
+            val expected = if (k >= 0 && beats[k].time > before && now >= before && next != null)
+                beats[k].time to (beats[next].time - beats[k].time) else null
+            var actual: Pair<Double, Double>? = null
+            beats.crossedBar(before, now) { start, length ->
+                check(actual == null)
+                actual = start to length
+            }
+            same(expected, actual)
+        }
+        val irregular = listOf(Beat(-0.5, -1), Beat(0.0, 0), Beat(0.0, 1), Beat(0.0, -1),
+            Beat(0.4, -1), Beat(0.9, 2), Beat(2.0, 3), Beat(3.0, -1))
+        val times = listOf(-1.0, 0.0, 0.01, 0.4, 0.89, 0.9, 1.0, 2.0, 3.1)
+        for (beats in listOf(emptyList(), irregular, irregular.filter { it.bar < 0 }))
+            for (a in times) for (b in times) verify(beats, a, b)
+        val data = List(2400) { Beat(it / 4.0, if (it % 4 == 0) it / 4 else -1) }
+        var reads = 0
+        val counted = object : AbstractList<Beat>() {
+            override val size = data.size
+            override fun get(index: Int): Beat { reads++; return data[index] }
+        }
+        var visits = 0
+        repeat(1200) { i ->
+            val t = (i % 300) / 60.0 + (i / 300) * 150
+            val before = (i % 300 - 1) / 60.0 + (i / 300) * 150
+            counted.crossedBar(before, t) { start, length ->
+                check(start == t && length == 1.0)
+                visits++
+            }
+        }
+        println("        overdrive beat reads=$reads frames=1200 crossings=$visits")
+        check(visits == 20 && reads < 1200 * 16)
+    }
     case("frame profiler GPU queries never wait, cross windows or count disjoint samples") {
         val q = object : GpuTimer.Queries {
             var available = false

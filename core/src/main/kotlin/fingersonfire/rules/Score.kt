@@ -39,9 +39,11 @@ class Score {
         }
     }
 
+    internal val readyForBar get() = !driving && charge >= 1f
+
     /** At a bar line. [bar] is the bar's length in seconds of song. True when overdrive starts here. */
     fun bar(now: Double, bar: Double): Boolean {
-        if (driving || charge < 1f) return false
+        if (!readyForBar) return false
         driving = true
         beganAt = now
         endsAt = now + BARS * bar
