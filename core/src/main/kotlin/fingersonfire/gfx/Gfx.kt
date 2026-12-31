@@ -36,6 +36,7 @@ interface Gfx {
     fun set(name: String, x: Float, y: Float, z: Float) = set(name, v = floatArrayOf(x, y, z))
     fun set(name: String, x: Float, y: Float, z: Float, w: Float) = set(name, v = floatArrayOf(x, y, z, w))
     fun set(name: String, vararg v: Float)
+    /** Consume or copy before returning: callers may immediately reuse [m]. */
     fun matrix(name: String, m: FloatArray)
     fun texture(name: String, unit: Int, texture: Int)
     fun state(blend: Blend, depthTest: Boolean = false, depthWrite: Boolean = false)
@@ -72,7 +73,17 @@ class Batch(val layout: IntArray, private val most: Int) {
 
 /** 4 by 4 matrices, column by column, as OpenGL has them. */
 object Mat4 {
-    fun times(a: FloatArray, b: FloatArray) = FloatArray(16) { i -> var s = 0f; for (k in 0..3) s += a[k * 4 + i % 4] * b[i / 4 * 4 + k]; s }
+    fun times(a: FloatArray, b: FloatArray) = timesInto(a, b, FloatArray(16))
+
+    internal fun timesInto(a: FloatArray, b: FloatArray, out: FloatArray): FloatArray {
+        require(out !== a && out !== b)
+        for (i in 0..15) {
+            var s = 0f
+            for (k in 0..3) s += a[k * 4 + i % 4] * b[i / 4 * 4 + k]
+            out[i] = s
+        }
+        return out
+    }
 
     fun identity() = FloatArray(16) { if (it % 5 == 0) 1f else 0f }
 

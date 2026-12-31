@@ -113,6 +113,7 @@ class ModelView(private val g: Gfx, val model: Gltf, pictures: Pictures, private
     // Each sampler has a fixed unit in this shader. Never reuse state across passes:
     // other renderers and the bone uploads above the part loop can bind textures too.
     private val bound = IntArray(6)
+    private val partWorld = FloatArray(16)
 
     // One slot per uniform, not per material: neighbouring parts can share values even
     // when their materials differ. Compare the final glow, including this part's music.
@@ -256,7 +257,7 @@ class ModelView(private val g: Gfx, val model: Gltf, pictures: Pictures, private
                 g.state(blend, depthTest = true, depthWrite = blend == Blend.NONE)
                 previousBlend = blend
             }
-            g.matrix("uWorld", if (p.skin >= 0 || p.node < 0) world else Mat4.times(world, pose.worlds[p.node]))
+            g.matrix("uWorld", if (p.skin >= 0 || p.node < 0) world else Mat4.timesInto(world, pose.worlds[p.node], partWorld))
             skinned.set(first, if (p.skin >= 0) 1f else 0f)
             bind("uBones", 3, if (p.skin >= 0) bones[p.skin].first else white)
             val c = m?.colour ?: GREY

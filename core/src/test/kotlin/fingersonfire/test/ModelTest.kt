@@ -86,20 +86,38 @@ val modelTest = suite("models") {
         println("        pose nodes=${model.nodes.size} hash=$fingerprint host bytes/pass=${if (bean == null) "n/a" else bytes / 1200}")
     }
     case("stage draw allocation sample with changing light levels") {
-        val gfx = Blind()
+        var hash = 0L
+        var worlds = 0
+        val gfx = object : Blind() {
+            override fun matrix(name: String, m: FloatArray) {
+                super.matrix(name, m)
+                if (name == "uWorld") worlds++
+                for (v in m) hash = hash * 1000003L + v.toRawBits()
+            }
+        }
         val view = ModelView(gfx, Gltf.open(StormArena.make()), PICTURES, gfx.shader("", ""))
-        val identity = Mat4.identity()
+        val world = Mat4.identity()
+        val cameras = arrayOf(Mat4.identity(), Mat4.look(1f, 3f, -5f, 0f, 0f, 0f))
+        val originals = cameras.map { it.clone() }
         val music = Music()
         fun pass(i: Int) {
             music.levels.fill((i % 11) * 0.1f)
-            view.draw(identity, identity, music)
+            music.beat = (i % 7) * 0.1f
+            world[12] = (i % 9) * 0.25f
+            view.pose(i / 60f, music)
+            view.draw(cameras[i % 2], world, music)
         }
         repeat(500) { pass(it) }
+        hash = 0; worlds = 0
         val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
             ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
         val before = bean?.currentThreadAllocatedBytes ?: 0L
         repeat(1200) { pass(it) }
-        if (bean != null) println("        stage host bytes/pass=${(bean.currentThreadAllocatedBytes - before) / 1200}")
+        val bytes = bean?.let { (it.currentThreadAllocatedBytes - before) / 1200 }
+        println("        stage host bytes/pass=$bytes worlds=$worlds hash=$hash")
+        same(1200 * view.draws, worlds)
+        for (i in cameras.indices) check(originals[i].contentEquals(cameras[i]))
+        check(world.contentEquals(Mat4.identity().also { it[12] = (1199 % 9) * 0.25f }))
         same(1700 * view.draws, gfx.draws)
     }
     case("lighting tags sample live channels and preserve fallback rules") {
