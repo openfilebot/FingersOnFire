@@ -8,6 +8,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import fingersonfire.audio.*
 import fingersonfire.chart.Part
+import fingersonfire.chart.ToneChange
 import fingersonfire.chart.Beat
 import fingersonfire.chart.fill
 import fingersonfire.explore.*
@@ -48,6 +49,33 @@ internal inline fun List<Beat>.crossedBar(before: Double, t: Double, visit: (Dou
             }
         }
         return
+    }
+}
+
+/** The song's tone bank stays fixed while playback can switch parts or seek in either direction. */
+internal class SongTones(private val bank: Map<String, Tone>) {
+    private val guitar = bank.values.firstOrNull { !it.forBass }
+    private val bass = bank.values.firstOrNull { it.forBass } ?: Tone.BASS
+    private var checked: List<ToneChange>? = null
+    private var ordered = false
+
+    fun at(part: Part, now: Double): Tone? {
+        val changes = part.tones
+        if (checked !== changes) {
+            ordered = (1 until changes.size).all { changes[it - 1].time <= changes[it].time }
+            checked = changes
+        }
+        val name = if (ordered) {
+            // Upper bound: the last change wins when several share a timestamp.
+            var lo = 0
+            var hi = changes.size
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (changes[mid].time <= now) lo = mid + 1 else hi = mid
+            }
+            if (lo == 0) null else changes[lo - 1].name
+        } else changes.lastOrNull { it.time <= now }?.name
+        return (if (name != null) bank[name] else null) ?: if (part.info.bass) bass else guitar
     }
 }
 
@@ -351,11 +379,11 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
     }
 
     /** The guitar takes on the song's own sound, where the song says which. */
+    private val songTones = song?.let { SongTones(it.tones) }
+
     private fun tone() {
-        val s = song ?: return
-        val name = part.tones.lastOrNull { it.time <= now }?.name
-        val t = (if (name != null) s.tones[name] else null) ?: s.tones.values.firstOrNull { it.forBass == part.info.bass } ?: if (part.info.bass) Tone.BASS else null
-        if (t != null && d.chain.tone != t) d.chain.tone = t
+        val t = songTones?.at(part, now) ?: return
+        if (d.chain.tone != t) d.chain.tone = t
     }
 
     // ---- hearing the last pass again

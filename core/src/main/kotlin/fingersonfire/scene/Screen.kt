@@ -136,16 +136,28 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
     private val u = height / 900f
     private val chartTop = 12 * u
     private val chartHigh = 62 * u
-    private var density = FloatArray(0)
+    private var density = dense(part)
+    private var sectionLabels = labels(part)
 
     /** The part on the road. Another may be put there at any time. */
     var part: Part = part
-        set(p) { field = p; highway.part = p; density = dense(p) }
+        set(p) { field = p; highway.part = p; density = dense(p); sectionLabels = labels(p) }
 
     /** Where the song chart lies: left, top, width and height. */
     val chartAt = floatArrayOf(24 * u, chartTop, width - 48 * u, chartHigh)
 
-    init { density = dense(part) }
+    // The viewport and font are fixed for this screen. Test the original name
+    // for fit before uppercasing, just as when drawing the label directly.
+    private fun labels(part: Part): Array<String?> {
+        val left = 24 * u
+        val wide = width - 2 * left
+        fun at(t: Double) = left + (t / part.length).toFloat() * wide
+        return Array(part.sections.size) { i ->
+            val s = part.sections[i]
+            if (font.has(s.name) && at(s.end) - at(s.start) > font.width(s.name, 11 * u, 0.06f) + 10 * u)
+                s.name.uppercase() else null
+        }
+    }
 
     private fun dense(part: Part): FloatArray {
         val n = min(260, (width / (6 * u)).toInt())
@@ -241,8 +253,9 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         part.sections.forEachIndexed { k, s ->
             val a = at(s.start); val b = at(s.end)
             if (k % 2 == 0) box(a, chartTop, b - a, chartHigh, PALE, 0.045f)
-            if (now >= s.start && now < s.end) box(a, bottom + 2 * u, b - a - 2 * u, 3 * u, paletteC, 1f, corner = 1.5f * u)
-            if (font.has(s.name) && b - a > font.width(s.name, 11 * u, 0.06f) + 10 * u) write(s.name.uppercase(), a + 4 * u, bottom + 8 * u, 11 * u, PALE, if (now >= s.start && now < s.end) 1f else 0.62f, spacing = 0.06f)
+            val active = now >= s.start && now < s.end
+            if (active) box(a, bottom + 2 * u, b - a - 2 * u, 3 * u, paletteC, 1f, corner = 1.5f * u)
+            sectionLabels[k]?.let { write(it, a + 4 * u, bottom + 8 * u, 11 * u, PALE, if (active) 1f else 0.62f, spacing = 0.06f) }
         }
         show.loop?.let { (a, b) -> box(at(a), chartTop - 2 * u, at(b) - at(a), chartHigh + 4 * u, paletteB, 0.20f, corner = 4 * u, edge = 2 * u, edgeLight = 0.8f) }
         val step = wide / density.size

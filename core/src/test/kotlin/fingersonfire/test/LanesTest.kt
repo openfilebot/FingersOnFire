@@ -6,6 +6,71 @@ import fingersonfire.rules.Grade
 import fingersonfire.scene.*
 
 val lanesTest = suite("lanes") {
+    case("section labels follow seeks, part changes and available width") {
+        fun chart(name: String, length: Double) = Part(
+            PartInfo("test", name, false, emptyList(), 0, "", null), length,
+            emptyList(), emptyList(), emptyList(), emptyList(),
+            List(16) { i ->
+                val start = i * 4.0
+                Section(if (i == 2) "\u2603" else "$name $i", i, start, start + if (i == 1) 0.05 else 4.0)
+            }, emptyList(), emptyList())
+        val first = chart("Verse", 64.0)
+        val second = chart("Chorus", 128.0)
+        var hash = 0L
+        val g = object : Blind() {
+            override fun drawMany(mesh: Int, layout: IntArray, data: FloatArray, count: Int) {
+                super.drawMany(mesh, layout, data, count)
+                hash = hash * 1000003L + count
+                for (i in 0 until count * layout.sum()) hash = hash * 1000003L + data[i].toRawBits()
+            }
+        }
+        val screen = Screen(g, first, 1600, 900, Gear(g, Worn(), PICTURES, Look.STORM))
+        screen.road.plain = true; screen.road.calm = true; screen.only = "ripple"
+        val show = Show(0)
+        val times = doubleArrayOf(0.0, 4.0, 4.05, 62.0, 8.0, 17.0, 40.5, 0.0)
+        fun frame(i: Int) = screen.draw(times[i % times.size], i / 60.0, show)
+        repeat(48) { frame(it) }
+        hash = 0
+        val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
+            ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
+        val start = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(160) { frame(it + 48) }
+        val bytes = bean?.let { (it.currentThreadAllocatedBytes - start) / 160 }
+        for (part in listOf(second, first)) {
+            screen.part = part
+            repeat(8) { frame(it + 208) }
+        }
+        println("        sections bytes/frame=$bytes hash=$hash")
+        same(1853209805884167593L, hash) // Uncached labels and highlights.
+    }
+    case("dense hand windows follow seeks and overlapping holds") {
+        val entries = List(6000) { Hand(it / 10.0, (it + 2) / 10.0, 1 + it % 8, 4) }
+        var reads = 0
+        val hands = object : AbstractList<Hand>() {
+            override val size get() = entries.size
+            override fun get(index: Int): Hand { reads++; return entries[index] }
+        }
+        val part = Part(PartInfo("test", "hands", false, emptyList(), 0, "", null), 600.0,
+            emptyList(), hands, emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        var hash = 0L
+        val g = object : Blind() {
+            override fun drawMany(mesh: Int, layout: IntArray, data: FloatArray, count: Int) {
+                super.drawMany(mesh, layout, data, count)
+                for (i in 0 until count * layout.sum()) hash = hash * 1000003L + data[i].toRawBits()
+            }
+        }
+        val road = FretRoad(g, part, 1600, 900, Gear(g, Worn(), PICTURES, Look.STORM), Look.CLASSIC)
+        road.plain = true; road.calm = true; road.show1 = "ripple"
+        val show = Show(0)
+        val times = doubleArrayOf(0.0, 300.0, 599.9, 600.2, -0.1, 100.05, 25.2, 412.3)
+        fun frame(i: Int) = road.draw(0, times[i % times.size], i / 60.0, show)
+        repeat(64) { frame(it) }
+        reads = 0; hash = 0
+        repeat(160) { frame(it + 64) }
+        println("        hand reads/frame=${reads / 160} hash=$hash")
+        check(reads < 160 * 200)
+        same(-6939518620617393660L, hash) // Original full scan.
+    }
     case("lane effects follow replaced and edited string colours identically") {
         val notes = List(6) { Note(it, 3, 0.8) }
         val part = Part(PartInfo("test", "palette", false, emptyList(), 0, "", null), 4.0,

@@ -45,7 +45,20 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
     /** Where the hand is over the song: the chart's own word, or else where the notes are. */
     private var handsOf: Part? = null
     private var hands: List<Hand> = emptyList()
-    private fun hands(): List<Hand> { if (handsOf !== this.part) { handsOf = this.part; hands = this.part.hands.ifEmpty { hands(this.part.strikes, this.part.length) }.ifEmpty { listOf(Hand(0.0, this.part.length, 1, 4)) } }; return hands }
+    private var orderedHands = false
+    private fun hands(): List<Hand> {
+        if (handsOf !== this.part) {
+            handsOf = this.part
+            hands = this.part.hands.ifEmpty { hands(this.part.strikes, this.part.length) }
+                .ifEmpty { listOf(Hand(0.0, this.part.length, 1, 4)) }
+            // Nested holds can end out of order. Only trim both ends when both are sorted.
+            orderedHands = (1 until hands.size).all { i ->
+                val a = hands[i - 1]; val b = hands[i]
+                a.start <= b.start && a.end <= b.end
+            }
+        }
+        return hands
+    }
     private fun hand(t: Double): Hand { val h = hands(); val k = h.binarySearchBy(t + 0.02) { it.start }.let { if (it < 0) -it - 2 else it }; return h[k.coerceIn(0, h.size - 1)] }
 
     // ---- where things are
@@ -121,7 +134,11 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
 
         // Lanes: a line for every fret wire, brighter where the hand will be.
         for (f in 0 until WIRES.size) { val x = wire(f); if (abs(x) < half + 0.2f) along(x, line, far, look.b, if (f == 0) 0.5f else 0.13f, if (f == 0) 0.035f else 0.018f) }
-        for (h in hands()) {
+        val positions = hands()
+        val firstHand = if (orderedHands) positions.firstMatching { it.end >= now } else 0
+        for (i in firstHand until positions.size) {
+            val h = positions[i]
+            if (orderedHands && h.start > now + seconds) break
             if (h.end < now || h.start > now + seconds) continue
             val a = max(line, line + ((h.start - now) * pace).toFloat()); val b = min(far, line + ((h.end - now) * pace).toFloat())
             if (b - a < 0.05f) continue

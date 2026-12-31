@@ -33,6 +33,29 @@ val uiTest = suite("ui") {
     fun ui() = Ui(Recorder(1600, 900), AwtWriter)
     fun home(u: Ui, w: Int = 1600, h: Int = 900, size: Float = 1f): Ask? { u.begin(w, h, size); return Home().draw(u, SONGS, TODAY, null, "Real Tone Cable ready", null).also { u.end() } }
     fun Seen.middle() = box.x + box.w / 2 to box.y + box.h / 2
+    case("accessibility snapshots preserve old frames across control and layout changes") {
+        val u = ui()
+        fun frame(x: Float = 10f, state: String = "on", enabled: Boolean = true, label: String = "Listen",
+                  note: Boolean = true, role: Role = Role.SWITCH, id: String = "sound"): List<Seen> {
+            u.begin(1600, 900)
+            u.hit(id, Box(x, 20f, 60f, 40f), role, label, state, enabled)
+            if (note) u.tell("note", "Ready", Box(100f, 20f, 60f, 40f))
+            u.end()
+            return u.seen
+        }
+        val original = frame()
+        same(11f, frame(x = 11f).first().box.x)
+        same("off", frame(state = "off").first().state)
+        same(false, frame(enabled = false).first().usable)
+        same("Mute", frame(label = "Mute").first().says)
+        same(Role.SLIDER, frame(role = Role.SLIDER).first().role)
+        same("other", frame(id = "other").first().id)
+        same(1, frame(note = false).size)
+        same(2, frame().size)
+        same(listOf("sound", "note"), original.map { it.id })
+        val first = original.first()
+        check(first.box.x == 10f && first.usable && first.state == "on" && first.says == "Listen" && first.role == Role.SWITCH)
+    }
     case("hidden play bar keeps chart input, back and side controls active") {
         val u = ui()
         val chart = Box(100f, 10f, 800f, 60f)

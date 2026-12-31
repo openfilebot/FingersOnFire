@@ -3,12 +3,47 @@ package fingersonfire.test
 import kotlin.math.*
 import fingersonfire.audio.*
 import fingersonfire.chart.Json
+import fingersonfire.chart.Part
+import fingersonfire.chart.PartInfo
+import fingersonfire.chart.ToneChange
 import fingersonfire.game.*
 import fingersonfire.ui.Settings
 
 class MapStore : Store { val all = HashMap<String, String>(); override fun read(name: String) = all[name]; override fun write(name: String, text: String?) { if (text == null) all.remove(name) else all[name] = text } }
 
 val toneTest = suite("tone") {
+    case("tone lookup matches reverse scan across seeks, ties and instrument changes") {
+        val bank = linkedMapOf("base" to Tone.CLEAN, "lead" to Tone.LEAD, "low" to Tone.BASS.copy(name = "Low"))
+        val resolver = SongTones(bank)
+        fun part(changes: List<ToneChange>, bass: Boolean = false) = Part(
+            PartInfo("test", "tones", bass, emptyList(), 0, "", null), 600.0,
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), changes, emptyList())
+        val names = listOf("base", "lead", "missing", "low")
+        val data = List(4096) { ToneChange((it / 2) * 0.25, names[it % 4]) }
+        var reads = 0
+        val counted = object : AbstractList<ToneChange>() {
+            override val size get() = data.size
+            override fun get(index: Int): ToneChange { reads++; return data[index] }
+        }
+        val p = part(counted)
+        val times = doubleArrayOf(-0.1, 0.0, 511.75, 0.25, 600.0, 0.249, 250.5, 2.1)
+        val expected = times.map { t -> counted.lastOrNull { it.time <= t }?.let { bank[it.name] } ?: Tone.CLEAN }
+        val before = reads
+        resolver.at(p, 0.0)
+        reads = 0
+        for (i in times.indices) same(expected[i], resolver.at(p, times[i]))
+        println("        tone reads across seeks: $before -> $reads")
+        check(reads <= times.size * 14)
+        val unordered = part(listOf(ToneChange(2.0, "lead"), ToneChange(1.0, "base")))
+        same(Tone.CLEAN, resolver.at(unordered, 3.0))
+        same(Tone.LEAD, resolver.at(p, 0.0))
+        val low = part(listOf(ToneChange(0.0, "missing")), true)
+        same(bank["low"], resolver.at(low, 1.0))
+        same(Tone.CLEAN, resolver.at(part(emptyList()), 1.0))
+        val none = SongTones(emptyMap())
+        same(Tone.BASS, none.at(low, 1.0))
+        same(null, none.at(p, 1.0))
+    }
     val rate = 48_000
     fun play(t: Tone, x: FloatArray): FloatArray { val c = ToneChain(rate); c.tone = t; val out = FloatArray(x.size * 2); val b = FloatArray(192); val m = FloatArray(384); var i = 0; while (i + 192 <= x.size) { x.copyInto(b, 0, i, i + 192); m.fill(0f); c.add(b, 192, m, 1f); m.copyInto(out, i * 2); i += 192 }; return FloatArray(x.size) { out[2 * it] } }
     fun level(x: FloatArray, a: Double, b: Double) = sqrt((a * rate).toInt().rangeTo((b * rate).toInt() - 1).sumOf { (x[it] * x[it]).toDouble() } / ((b - a) * rate))
