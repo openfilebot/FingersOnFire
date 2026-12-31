@@ -8,6 +8,7 @@ public static class FrameData  {
 public long getFrameTimeNanos() { return 0; } public android.view.Choreographer.FrameTimeline getPreferredFrameTimeline() { return null; }
 }
 public static class FrameTimeline  {
+public long getDeadlineNanos() { return 0; }
 public long getExpectedPresentationTimeNanos() { return 0; }
 }
 }

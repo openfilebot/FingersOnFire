@@ -23,6 +23,9 @@ class Game(g: Gfx, private val host: Host) {
     private enum class At(val hears: Boolean = false) { HOME, SONG, PLAY(true), JAM(true), GEAR, SETUP(true), TUNE(true), SETTINGS, READING, ACCOUNT, WELCOME, REPORT, ARCADE }
 
     private val d = Desk(g, host)
+    private val menu = MenuVoice(host)
+    private var focusEpoch = 0
+    private var refused = false
     private val ui = d.ui
     private val gear = GearRoom(d)
     private val scenery = Scenery(g)
@@ -36,7 +39,11 @@ class Game(g: Gfx, private val host: Host) {
      * The next [n] frames of sound, interleaved. Returns how many have been made in all: the device's clock
      * readings, [Host.output], must be given in this count.
      */
-    fun render(out: FloatArray, n: Int): Long = d.render(out, n)
+    fun render(out: FloatArray, n: Int): Long {
+        val made = d.render(out, n)
+        menu.mix(out, n)
+        return made
+    }
 
     /** What the guitar's input brought in. Returns how much has come in all, the count for [Host.input]. */
     fun heard(x: FloatArray, n: Int): Long = d.input(x, n)
@@ -78,10 +85,11 @@ class Game(g: Gfx, private val host: Host) {
     var reader = false
 
     /** The player went elsewhere: the song waits. */
-    fun away() { play?.pause() }
+    fun away() { focusEpoch++; menu.stop(); play?.pause() }
 
     val settings get() = d.settings
     val playing get() = play != null
+    var profile: FrameProfile? = null
 
     /** True on the first screen, where going back leaves the game. */
     val home get() = at == At.HOME || at == At.WELCOME
@@ -92,6 +100,9 @@ class Game(g: Gfx, private val host: Host) {
 
     /** Draws one frame, which will be seen at system time [ns]. */
     fun frame(width: Int, height: Int, ns: Long) {
+        profile?.begin()
+        val prior = at
+        refused = false
         val now = ns / 1e9
         val dt = (now - d.seconds).coerceIn(0.0, 0.1).toFloat()
         d.seconds = now
@@ -119,7 +130,7 @@ class Game(g: Gfx, private val host: Host) {
             At.HOME -> home(busy != null)
             At.SONG -> page(busy != null)
             At.ARCADE -> lobby(busy != null)
-            At.PLAY -> play?.frame(ns, dt)?.let(::over)
+            At.PLAY -> play?.frame(ns, dt, profile)?.let(::over)
             At.JAM -> jam()
             At.GEAR -> { if (gear.frame()) at = At.HOME; gear.asked?.let { gear.asked = null; report = Reported(it.id, it.name, it.by, it.owner, At.GEAR); at = At.REPORT } }
             At.REPORT -> reporting()
@@ -132,7 +143,16 @@ class Game(g: Gfx, private val host: Host) {
         }
         if (busy != null || refreshing && at == At.HOME) waiting(if (host.wallet.asking) "Confirm in your wallet" else busy ?: "Looking for your songs", busy != null)
         ui.end()
+        if (at.hears || d.settings.songLevel <= 0f) menu.stop()
+        else if (refused && prior == at) menu.play(menu.refused, d.settings.songLevel)
+        else if (prior != at && !prior.hears && prior != At.WELCOME) {
+            when {
+                prior == At.HOME || prior == At.SETTINGS && at == At.READING -> menu.play(menu.enter, d.settings.songLevel)
+                at == At.HOME || prior == At.READING && at == At.SETTINGS -> menu.play(menu.back, d.settings.songLevel)
+            }
+        }
         if (at == At.HOME || at == At.ARCADE) restoreArt()
+        profile?.end()
     }
 
     private fun waiting(what: String, stop: Boolean) {
@@ -344,14 +364,19 @@ class Game(g: Gfx, private val host: Host) {
 
     private fun open(id: String, then: (Opened) -> Unit) {
         val card = songs().firstOrNull { it.id == id } ?: return
-        if (card.state != null) { d.note = "${card.title}: ${card.state}."; return }
+        if (card.state != null) { d.note = "${card.title}: ${card.state}."; refused = true; return }
         news = null
         song?.takeIf { id == songId }?.let { at = At.SONG; then(it); return }
         val needCover = id !in covers
         val shelf = host.source.cards
-        d.away("Opening ${card.title}", { if (id == NightDrive.ID) NightDrive.browse(d.rate, needCover) else host.source.browse(id, d.rate, needCover) }) { s ->
+        val screen = at
+        val epoch = focusEpoch
+        fun reject() {
+            if (at == screen && epoch == focusEpoch && (id == NightDrive.ID || shelf === host.source.cards)) refused = true
+        }
+        d.away("Opening ${card.title}", { if (id == NightDrive.ID) NightDrive.browse(d.rate, needCover) else host.source.browse(id, d.rate, needCover) }, failed = ::reject) { s ->
             if (id != NightDrive.ID && shelf !== host.source.cards) return@away
-            if (s.parts.isEmpty()) { d.note = s.refused.firstOrNull()?.second ?: "This song has no part for guitar or bass."; return@away }
+            if (s.parts.isEmpty()) { d.note = s.refused.firstOrNull()?.second ?: "This song has no part for guitar or bass."; reject(); return@away }
             song = s
             songId = id
             d.catalog.updateTunings(mapOf(id to s.parts.sortedBy { it.info.bass }.map { Words.tuning(it.info.tuning, it.info.bass) }.distinct()))

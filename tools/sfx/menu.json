@@ -1,0 +1,10 @@
+{
+  "schema":"sound-effects/1", "title":"FingersOnFire pick gestures", "seed":5815, "variants":3,
+  "style":{"tilt_db":-2}, "level":{"target_lufs":-25,"ceiling_dbtp":-5},
+  "sounds":[
+    {"id":"enter","category":"ui","recipe":"ui.confirm","params":{"base_hz":329.63,"interval":7,"note_length":0.044,"brightness":0.32}},
+    {"id":"back","category":"ui","recipe":"ui.back","params":{"base_hz":493.88,"interval":7,"note_length":0.042,"brightness":0.21}},
+    {"id":"refused","category":"ui","recipe":"ui.error","params":{"base_hz":164.81,"roughness":0.28,"pulse_length":0.052,"brightness":0.35},"trim_db":-2}
+  ],
+  "flows":[{"name":"Visit settings","sounds":["enter","back"],"gap":0.45}]
+}

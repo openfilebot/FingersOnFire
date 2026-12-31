@@ -294,6 +294,9 @@ class Pose(private val model: Gltf) {
     private val scale = Array(model.nodes.size) { model.nodes[it].scale.clone() }
     private val moved = BooleanArray(model.nodes.size)
     private val value = FloatArray(4)
+    // A child only needs its local transform until its world matrix is complete.
+    // Recursion reads the parent's world matrix, never this scratch space.
+    private val local = FloatArray(16)
 
     /** [clip] at [seconds], going round; [swell] is how much larger each node is drawn for the music. */
     fun set(clip: Clip?, seconds: Float, swell: (Node) -> Float = { 1f }) {
@@ -310,9 +313,17 @@ class Pose(private val model: Gltf) {
         if (depth > 200) return
         val n = model.nodes[k]
         val s = swell(n)
-        val m = if (n.matrix != null && !moved[k]) n.matrix.clone().also { for (i in 0..11) it[i] *= s } else compose(move[k], turn[k], scale[k], s)
         val w = worlds[k]
-        if (parent == null) m.copyInto(w) else for (i in 0..15) { var x = 0f; for (j in 0..3) x += parent[j * 4 + i % 4] * m[i / 4 * 4 + j]; w[i] = x }
+        val m = if (parent == null) w else local
+        if (n.matrix != null && !moved[k]) {
+            n.matrix.copyInto(m)
+            for (i in 0..11) m[i] *= s
+        } else composeInto(m, move[k], turn[k], scale[k], s)
+        if (parent != null) for (i in 0..15) {
+            var x = 0f
+            for (j in 0..3) x += parent[j * 4 + i % 4] * m[i / 4 * 4 + j]
+            w[i] = x
+        }
         for (c in n.children) place(c, w, swell, depth + 1)
     }
 
@@ -340,11 +351,25 @@ class Pose(private val model: Gltf) {
     }
 
     companion object {
-        fun compose(m: FloatArray, q: FloatArray, s: FloatArray, more: Float = 1f): FloatArray {
+        fun compose(m: FloatArray, q: FloatArray, s: FloatArray, more: Float = 1f): FloatArray =
+            FloatArray(16).also { composeInto(it, m, q, s, more) }
+
+        private fun composeInto(out: FloatArray, m: FloatArray, q: FloatArray, s: FloatArray, more: Float) {
             val (x, y, z, w) = q
             val sx = s[0] * more; val sy = s[1] * more; val sz = s[2] * more
-            return floatArrayOf((1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0f, 2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0f,
-                2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0f, m[0], m[1], m[2], 1f)
+            out[0] = (1 - 2 * (y * y + z * z)) * sx
+            out[1] = 2 * (x * y + z * w) * sx
+            out[2] = 2 * (x * z - y * w) * sx
+            out[3] = 0f
+            out[4] = 2 * (x * y - z * w) * sy
+            out[5] = (1 - 2 * (x * x + z * z)) * sy
+            out[6] = 2 * (y * z + x * w) * sy
+            out[7] = 0f
+            out[8] = 2 * (x * z + y * w) * sz
+            out[9] = 2 * (y * z - x * w) * sz
+            out[10] = (1 - 2 * (x * x + y * y)) * sz
+            out[11] = 0f
+            out[12] = m[0]; out[13] = m[1]; out[14] = m[2]; out[15] = 1f
         }
     }
 }

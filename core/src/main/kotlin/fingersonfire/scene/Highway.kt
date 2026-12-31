@@ -300,14 +300,13 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         g.use(gear.shader)
         common(time, beat, show)
         scene.draw(vp, FACING, music)
-        for ((name, one) in listOf("character" to gear.character, "guitar" to gear.guitar)) {
-            val at = scene.spot(name) ?: continue
-            if (one == null) continue
-            one.pose(time.toFloat(), music)
-            one.draw(vp, Mat4.times(FACING, at), music)
-        }
+        gear.drawAttachments(vp, time.toFloat(), music)
         glow1.clear()
-        for ((w, follows) in scene.spots("pool")) glow1.light(w[12], w[13] + 0.02f, -w[14], 0, if (w[12] < 0) look.b else look.c, 0.20f + 0.35f * music.of(follows), w[0], w[0] * 0.85f)
+        for (pool in gear.pools) {
+            val w = pool.world
+            glow1.light(w[12], w[13] + 0.02f, -w[14], 0, if (w[12] < 0) look.b else look.c,
+                0.20f + 0.35f * pool.signal.read(music), w[0], w[0] * 0.85f)
+        }
         light(glow1, time)
     }
 

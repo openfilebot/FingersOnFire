@@ -164,7 +164,7 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
     }
 
     // ---- each frame
-    fun frame(ns: Long, dt: Float): Out? {
+    fun frame(ns: Long, dt: Float, profile: FrameProfile? = null): Out? {
         val waiting = held
         val t = if (waiting != null) part.strikes[waiting].time else if (paused) pausedAt else clock.at(d.shownAt(ns))
         // Back by a run-up after a pause is not a new pass.
@@ -183,6 +183,7 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
         out?.let { return it }
         show.speed = speed
         arcade?.let(::hud)
+        profile?.drawing()
         screen.draw(now, d.seconds % 1000, show)
         arcade?.let { floor(it, dt); ui.settle(); return out }
         val r = result

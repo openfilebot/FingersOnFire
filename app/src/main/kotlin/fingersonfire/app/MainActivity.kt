@@ -77,6 +77,7 @@ class MainActivity : Activity(), Host {
     private fun asset(name: String) = assets.open(name).use { String(it.readBytes()) }
     override fun privacy() = asset("privacy.txt")
     override fun notices() = asset("notices.txt")
+    override fun menuSound(name: String) = assets.open("sfx/$name.pcm").use { it.readBytes() }
     override val reports by lazy { built("reports") }
 
     // ---- sound

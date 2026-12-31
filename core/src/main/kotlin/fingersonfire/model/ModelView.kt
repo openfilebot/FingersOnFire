@@ -22,14 +22,27 @@ class Music {
     val levels = FloatArray(5)
     val strings = FloatArray(6)
 
-    fun of(tag: String): Float = when {
-        tag == "beat" || tag == "thump" -> beat
-        tag == "bar" -> bar
-        tag == "heat" || tag == "streak" -> heat
-        tag == "hit" -> hit
-        tag.startsWith("level") -> levels.getOrElse(tag.drop(5).toIntOrNull() ?: 0) { 0f }
-        tag.startsWith("string") -> strings.getOrElse((tag.drop(6).toIntOrNull() ?: 1) - 1) { 0f }
-        else -> 0f
+    fun of(tag: String): Float = signal(tag).read(this)
+
+    /** Resolve the tag once, but always sample the current frame's music. */
+    internal fun interface Signal { fun read(music: Music): Float }
+
+    companion object {
+        internal fun signal(tag: String): Signal = when {
+            tag == "beat" || tag == "thump" -> Signal { it.beat }
+            tag == "bar" -> Signal { it.bar }
+            tag == "heat" || tag == "streak" -> Signal { it.heat }
+            tag == "hit" -> Signal { it.hit }
+            tag.startsWith("level") -> {
+                val index = tag.drop(5).toIntOrNull() ?: 0
+                Signal { it.levels.getOrElse(index) { 0f } }
+            }
+            tag.startsWith("string") -> {
+                val index = (tag.drop(6).toIntOrNull() ?: 1) - 1
+                Signal { it.strings.getOrElse(index) { 0f } }
+            }
+            else -> Signal { 0f }
+        }
     }
 }
 
@@ -78,10 +91,67 @@ fun Gltf.shape(most: Int = 3000): Shape3 {
 /** Draws a glTF model. World units are the game's; a model's own front, +Z, faces the player. */
 class ModelView(private val g: Gfx, val model: Gltf, pictures: Pictures, private val shader: Int) {
     /** [node] is -1 for what stands still: its places are already the world's. */
-    private class Part(val node: Int, val mesh: Int, val material: Material?, val skin: Int, val react: String)
+    private class Part(val node: Int, val mesh: Int, val material: Material?, val skin: Int, react: String) {
+        private val step = if (react.startsWith("step")) react.drop(4).toIntOrNull() ?: 0 else -1
+        private val signal: Music.Signal?
+
+        init {
+            // A material tag takes precedence. Node thump controls scale, not brightness.
+            val follow = material?.react.orEmpty().ifEmpty { react.takeIf { step < 0 && it != "thump" }.orEmpty() }
+            signal = if (follow.isEmpty()) null else Music.signal(follow)
+        }
+
+        fun light(music: Music): Float {
+            val level = signal?.read(music) ?: return if (step >= 0) 0.04f else 1f
+            if (step >= 0) return if (level * 10 > step) 1f else 0.04f
+            return 0.10f + 0.90f * level
+        }
+    }
 
     private val textures = model.images.map { b -> pictures.read(b)?.let { g.texture(it.width, it.height, it.rgba) } ?: -1 }
     private val white = g.texture(1, 1, byteArrayOf(-1, -1, -1, -1))
+    // Each sampler has a fixed unit in this shader. Never reuse state across passes:
+    // other renderers and the bone uploads above the part loop can bind textures too.
+    private val bound = IntArray(6)
+
+    // One slot per uniform, not per material: neighbouring parts can share values even
+    // when their materials differ. Compare the final glow, including this part's music.
+    private inner class Uniform(val name: String) {
+        private var a = 0
+        private var b = 0
+        private var c = 0
+        private var d = 0
+
+        private fun changed(first: Boolean, x: Float, y: Float = 0f, z: Float = 0f, w: Float = 0f): Boolean {
+            if (!first && a == x.toRawBits() && b == y.toRawBits() && c == z.toRawBits() && d == w.toRawBits()) return false
+            a = x.toRawBits(); b = y.toRawBits(); c = z.toRawBits(); d = w.toRawBits()
+            return true
+        }
+
+        fun set(first: Boolean, x: Float) { if (changed(first, x)) g.set(name, x) }
+        fun set(first: Boolean, x: Float, y: Float) { if (changed(first, x, y)) g.set(name, x, y) }
+        fun set(first: Boolean, x: Float, y: Float, z: Float) { if (changed(first, x, y, z)) g.set(name, x, y, z) }
+        fun set(first: Boolean, x: Float, y: Float, z: Float, w: Float) { if (changed(first, x, y, z, w)) g.set(name, x, y, z, w) }
+    }
+
+    private val skinned = Uniform("uSkinned")
+    private val colour = Uniform("uColour")
+    private val surface = Uniform("uSurface")
+    private val glow = Uniform("uGlow")
+    private val detail = Uniform("uDetail")
+    private val shiftX = Uniform("uShiftX")
+    private val shiftY = Uniform("uShiftY")
+
+    private fun bind(name: String, unit: Int, id: Int) {
+        if (bound[unit] == id) return
+        g.texture(name, unit, id)
+        bound[unit] = id
+    }
+
+    private fun picture(name: String, unit: Int, index: Int) {
+        val id = textures.getOrNull(index) ?: -1
+        bind(name, unit, if (id > 0) id else white)
+    }
     private val pose = Pose(model)
     private val meshIds = HashMap<Mesh, Int>()
     private val parts = parts().sortedBy { it.material?.clear == true }
@@ -175,34 +245,35 @@ class ModelView(private val g: Gfx, val model: Gltf, pictures: Pictures, private
             for (j in s.joints.indices) { val w = pose.worlds[s.joints[j]]; for (i in 0..15) { var x = 0f; for (c in 0..3) x += w[c * 4 + i % 4] * s.inverse[j * 16 + i / 4 * 4 + c]; m[j * 16 + i] = x } }
             g.floats(id, s.joints.size * 4, 1, m)
         }
-        for (p in parts) {
-            // A bar's place in a column says how loud it must be to light.
-            val step = if (p.react.startsWith("step")) p.react.drop(4).toIntOrNull() ?: 0 else -1
+        bound.fill(-1)
+        var previousBlend: Blend? = null
+        for ((index, p) in parts.withIndex()) {
+            val first = index == 0
             val m = p.material
-            // The material's own word, or else the part's: "Lamp@beat" works on either.
-            val follow = m?.react.orEmpty().ifEmpty { p.react.takeIf { step < 0 && it != "thump" }.orEmpty() }
-            var light = if (follow.isEmpty()) 1f else 0.10f + 0.90f * music.of(follow)
-            if (step >= 0) light = if (music.of(follow) * 10 > step) 1f else 0.04f
-            g.state(if (m?.clear == true) Blend.ALPHA else Blend.NONE, depthTest = true, depthWrite = m?.clear != true)
+            val light = p.light(music)
+            val blend = if (m?.clear == true) Blend.ALPHA else Blend.NONE
+            if (blend != previousBlend) {
+                g.state(blend, depthTest = true, depthWrite = blend == Blend.NONE)
+                previousBlend = blend
+            }
             g.matrix("uWorld", if (p.skin >= 0 || p.node < 0) world else Mat4.times(world, pose.worlds[p.node]))
-            g.set("uSkinned", if (p.skin >= 0) 1f else 0f)
-            g.texture("uBones", 3, if (p.skin >= 0) bones[p.skin].first else white)
+            skinned.set(first, if (p.skin >= 0) 1f else 0f)
+            bind("uBones", 3, if (p.skin >= 0) bones[p.skin].first else white)
             val c = m?.colour ?: GREY
-            g.set("uColour", c[0], c[1], c[2], c[3])
-            g.set("uSurface", m?.metal ?: 0f, m?.rough ?: 0.7f, m?.cut ?: 0f)
+            colour.set(first, c[0], c[1], c[2], c[3])
+            surface.set(first, m?.metal ?: 0f, m?.rough ?: 0.7f, m?.cut ?: 0f)
             val e = m?.light ?: NONE
-            g.set("uGlow", e[0] * light, e[1] * light, e[2] * light)
-            fun picture(name: String, unit: Int, k: Int?) = g.texture(name, unit, k?.let { textures.getOrNull(it) }?.takeIf { it > 0 } ?: white)
-            picture("uPic", 0, m?.picture)
-            picture("uMetalPic", 1, m?.metalPicture)
-            picture("uGlowPic", 2, m?.lightPicture)
-            picture("uBumps", 4, m?.bumps)
-            picture("uShade", 5, m?.shade)
+            glow.set(first, e[0] * light, e[1] * light, e[2] * light)
+            picture("uPic", 0, m?.picture ?: -1)
+            picture("uMetalPic", 1, m?.metalPicture ?: -1)
+            picture("uGlowPic", 2, m?.lightPicture ?: -1)
+            picture("uBumps", 4, m?.bumps ?: -1)
+            picture("uShade", 5, m?.shade ?: -1)
             val bumps = m != null && textures.getOrElse(m.bumps) { -1 } > 0
-            g.set("uDetail", if (bumps) m.bumpSize else 0f, if (m?.unlit == true) 1f else 0f)
+            detail.set(first, if (bumps) m.bumpSize else 0f, if (m?.unlit == true) 1f else 0f)
             val s = m?.shift ?: PLAIN
-            g.set("uShiftX", s[0], s[1], s[2])
-            g.set("uShiftY", s[3], s[4], s[5])
+            shiftX.set(first, s[0], s[1], s[2])
+            shiftY.set(first, s[3], s[4], s[5])
             g.draw(p.mesh)
         }
     }

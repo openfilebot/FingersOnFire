@@ -1,10 +1,14 @@
 package fingersonfire.app
 
+import android.hardware.display.DisplayManager
+
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
+import android.opengl.GLES30
+import android.os.Debug
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
@@ -16,6 +20,8 @@ import android.view.SurfaceView
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import fingersonfire.game.Game
+import fingersonfire.game.FrameProfile
+import fingersonfire.game.FramePacing
 import fingersonfire.gfx.Gfx
 
 /**
@@ -38,10 +44,22 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
     /** How much of the window's detail is drawn. */
     @Volatile var scale = 1f
         private set
-    private var last = 0L
-    private var usual = 16_666_667L
-    private var frames = 0
-    private var late = 0
+    private val pacing = FramePacing()
+    private val displays = view.context.getSystemService(DisplayManager::class.java)
+    private val changes = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            val screen = view.display ?: return
+            if (screen.displayId != displayId) return
+            val hz = screen.refreshRate
+            hand.post {
+                val previous = pacing.refreshHz
+                if (pacing.refresh(hz)) game?.let { publish(it, previous) }
+            }
+        }
+    }
+    private var profiling = false
 
     /** Told on the drawing thread after each picture, for screen readers. */
     var after: (Game) -> Unit = {}
@@ -51,16 +69,29 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
     /** Runs [f] on the drawing thread, where the game belongs. */
     fun post(f: (Game) -> Unit) { hand.post { game?.let(f) } }
 
-    override fun surfaceCreated(holder: SurfaceHolder) { hand.post { open(holder.surface) } }
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { hand.post { this.width = width; this.height = height } }
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        displays?.registerDisplayListener(changes, null)
+        hand.post { open(holder.surface) }
+    }
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        hand.post {
+            if (this.width != width || this.height != height) game?.let { publish(it, pacing.refreshHz) }
+            this.width = width
+            this.height = height
+        }
+    }
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        displays?.unregisterDisplayListener(changes)
         // The surface is gone when this returns, so drawing must have stopped by then.
         val done = CountDownLatch(1)
         hand.post { shut(); done.countDown() }
         done.await(2, TimeUnit.SECONDS)
     }
 
-    fun close() { hand.post { shut(); game = null; if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context); context = EGL14.EGL_NO_CONTEXT; thread.quitSafely() } }
+    fun close() {
+        displays?.unregisterDisplayListener(changes)
+        hand.post { shut(); game = null; if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context); context = EGL14.EGL_NO_CONTEXT; thread.quitSafely() }
+    }
 
     private fun start() {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -80,14 +111,17 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
         if (surface == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, surface, surface, context)) { Log.w("FingersOnFire", "no surface: ${EGL14.eglGetError()}"); return }
         val fastest = view.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 60f
         s.setFrameRate(fastest, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-        view.display?.refreshRate?.let { usual = (1e9 / it).toLong() }
+        pacing.open(view.display?.refreshRate ?: 60f)
         if (game == null) game = make(Gles())
-        last = 0
+        profiling = Log.isLoggable(PROFILE, Log.DEBUG)
+        game?.profile = null
+        if (profiling) Log.d(PROFILE, "renderer=${GLES30.glGetString(GLES30.GL_RENDERER)}")
         Choreographer.getInstance().postVsyncCallback(this)
     }
 
     private fun shut() {
         Choreographer.getInstance().removeVsyncCallback(this)
+        game?.let { publish(it, pacing.refreshHz) }
         if (surface == EGL14.EGL_NO_SURFACE) return
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
         EGL14.eglDestroySurface(display, surface)
@@ -95,15 +129,31 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
     }
 
     override fun onVsync(data: Choreographer.FrameData) {
+        val callback = if (profiling) System.nanoTime() else 0L
         val g = game ?: return
         if (surface == EGL14.EGL_NO_SURFACE) return
         Choreographer.getInstance().postVsyncCallback(this)
         if (width == 0 || height == 0) return
         // The moment at which this picture will be seen, on the same clock as the sound's.
-        g.frame(width, height, data.preferredFrameTimeline.expectedPresentationTimeNanos)
+        val timeline = data.preferredFrameTimeline
+        if (profiling && g.playing && g.profile == null) g.profile = FrameProfile(300, pacing.refreshHz)
+        val probe = g.profile
+        val cpu = if (probe != null) Debug.threadCpuTimeNanos() else 0L
+        g.frame(width, height, timeline.expectedPresentationTimeNanos)
+        val swap = if (probe != null) System.nanoTime() else 0L
         if (!EGL14.eglSwapBuffers(display, surface) && EGL14.eglGetError() == EGL14.EGL_CONTEXT_LOST) return lost()
+        if (probe != null) {
+            val end = System.nanoTime()
+            probe.submitted(Debug.threadCpuTimeNanos() - cpu, callback, timeline.expectedPresentationTimeNanos,
+                timeline.deadlineNanos, swap, end)
+            if (probe.count == probe.capacity || !g.playing) publish(g, pacing.refreshHz)
+        }
         after(g)
-        pace(g, data.frameTimeNanos)
+        if (pacing.sample(data.frameTimeNanos, g.playing) && scale > LEAST) {
+            publish(g, pacing.refreshHz)
+            scale = maxOf(LEAST, scale * 0.85f)
+            view.post { fit() }
+        }
     }
 
     /** The graphics chip was reset and has forgotten everything: the game starts again with what is stored. */
@@ -114,23 +164,16 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
         if (view.holder.surface.isValid) open(view.holder.surface)
     }
 
-    private fun pace(g: Game, at: Long) {
-        val gap = at - last
-        last = at
-        if (!g.playing || gap <= 0 || gap > 250_000_000) { frames = 0; late = 0; return }
-        frames++
-        if (gap > usual * 3 / 2) late++
-        if (frames < 180) return
-        if (late * 5 > frames && scale > LEAST) {
-            scale = maxOf(LEAST, scale * 0.85f)
-            view.post { fit() }
-        }
-        frames = 0
-        late = 0
+    private fun publish(g: Game, hz: Float) {
+        val probe = g.profile ?: return
+        g.profile = null
+        if (probe.count == 0) return
+        val mode = "${width}x$height hz=$hz requestedScale=$scale"
+        view.post { Log.d(PROFILE, "$mode ${probe.summary()}") }
     }
 
     /** Gives the surface its size. On the window's thread. */
     fun fit() { if (view.width > 0 && view.height > 0) { if (scale >= 1f) view.holder.setSizeFromLayout() else view.holder.setFixedSize((view.width * scale).toInt(), (view.height * scale).toInt()) } }
 
-    private companion object { const val ES3 = 0x40; const val LEAST = 0.5f }
+    private companion object { const val ES3 = 0x40; const val LEAST = 0.5f; const val PROFILE = "FoFFrames" }
 }

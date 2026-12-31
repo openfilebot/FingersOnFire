@@ -160,6 +160,26 @@ class Gles : Gfx {
 
     private fun place(name: String): Int { val p = now!!; return p.places.getOrPut(name) { glGetUniformLocation(p.id, name) } }
 
+    override fun set(name: String, x: Float) {
+        val u = place(name)
+        if (u >= 0) glUniform1f(u, x)
+    }
+
+    override fun set(name: String, x: Float, y: Float) {
+        val u = place(name)
+        if (u >= 0) glUniform2f(u, x, y)
+    }
+
+    override fun set(name: String, x: Float, y: Float, z: Float) {
+        val u = place(name)
+        if (u >= 0) glUniform3f(u, x, y, z)
+    }
+
+    override fun set(name: String, x: Float, y: Float, z: Float, w: Float) {
+        val u = place(name)
+        if (u >= 0) glUniform4f(u, x, y, z, w)
+    }
+
     override fun set(name: String, vararg v: Float) {
         val u = place(name)
         if (u < 0) return

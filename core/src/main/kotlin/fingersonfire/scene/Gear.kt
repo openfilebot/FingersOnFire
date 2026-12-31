@@ -5,6 +5,7 @@ import fingersonfire.chart.num
 import fingersonfire.chart.obj
 import fingersonfire.chart.text
 import fingersonfire.gfx.Gfx
+import fingersonfire.gfx.Mat4
 import fingersonfire.gfx.Shaders
 import fingersonfire.model.*
 
@@ -31,6 +32,24 @@ class Gear(private val g: Gfx, worn: Worn, private val pictures: Pictures, look:
     val guitar = worn.guitar?.let(::person)
     val note = worn.note?.shape()
     val plate = worn.plate?.shape()
+
+    // Pose updates each world matrix in place. Keep those references, not snapshots,
+    // and resolve names and music channels only when the stage is equipped.
+    internal class Pool(val world: FloatArray, val signal: Music.Signal)
+    internal val pools = stage.spots("pool").map { (world, tag) -> Pool(world, Music.signal(tag)) }.toTypedArray()
+    private class Attachment(val world: FloatArray, val view: ModelView)
+    private fun attach(name: String, view: ModelView?): Attachment? {
+        if (view == null) return null
+        return Attachment(stage.spot(name) ?: return null, view)
+    }
+    private val attachments = listOfNotNull(attach("character", character), attach("guitar", guitar)).toTypedArray()
+
+    internal fun drawAttachments(vp: FloatArray, seconds: Float, music: Music) {
+        for (item in attachments) {
+            item.view.pose(seconds, music)
+            item.view.draw(vp, Mat4.times(Highway.FACING, item.world), music)
+        }
+    }
 
     /** A stage may bring its own colours for the sky and the lights. Strings keep theirs. */
     val look: Look = this.stage.model.notes["look"].obj().let { c ->

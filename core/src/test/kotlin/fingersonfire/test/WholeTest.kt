@@ -14,7 +14,7 @@ import fingersonfire.time.ClockMap
 import fingersonfire.ui.*
 
 /** Draws nothing, but keeps count of what is made, and complains about what is used after it was given back or made in mid-frame. */
-class Blind : Gfx {
+open class Blind : Gfx {
     val alive = HashSet<Int>(); private var ids = 0; var frames = 0; var draws = 0
     private fun new() = (++ids).also { alive += it }
     private fun there(id: Int) = check(id == 0 || id in alive) { "$id was given back, or never made" }
@@ -56,6 +56,12 @@ class SampleSource(private val decoder: Decoder) : Source {
 
 /** The game on a device that is not there: its time, its sound and its picture go by as fast as they can be worked out. */
 class World(val g: Gfx = Blind(), override val store: MapStore = MapStore(), override val source: SampleSource = SampleSource(SampleSong.decoder), val width: Int = 1600, val height: Int = 900, known: Boolean = true, checked: Boolean = true) : Host {
+    override fun menuSound(name: String) = ByteArray(9600) { if (it % 2 == 0) 0 else when (name) {
+        "enter" -> 16
+        "back" -> -16
+        "refused" -> 32
+        else -> error(name)
+    } }
     override val rate = 48_000; override val pictures = PICTURES; override val writer = AwtWriter; override var cable = "Real Tone Cable ready"; override var cableReady = true; override var canHear = true
     var unasked = false; override val cableThere get() = cableReady || unasked
     override val output = ClockMap(rate); override val input = ClockMap(rate); var today = 100L; var delayMs = 0.0
@@ -117,6 +123,50 @@ fun soakTool(a: List<String>) {
         w.run(0.1); w.press("back"); w.run(0.1)
     }
     println("done after ${w.frame / 48_000 / 60} minutes")
+}
+
+/** Fingerprint the ordered uniform stream, including signed zero and vector boundaries. */
+private class BenchGraphics : Blind() {
+    var arrays = 0
+    var uniforms = 0
+    var signature = 0L
+    private fun mix(v: Int) { signature = signature * 1000003L + v }
+    private fun header(name: String, n: Int) { uniforms++; mix(name.hashCode()); mix(n) }
+    private fun value(v: Float) { check(v.isFinite()); mix(v.toRawBits()) }
+    override fun set(name: String, x: Float) { header(name, 1); value(x) }
+    override fun set(name: String, x: Float, y: Float) { header(name, 2); value(x); value(y) }
+    override fun set(name: String, x: Float, y: Float, z: Float) { header(name, 3); value(x); value(y); value(z) }
+    override fun set(name: String, x: Float, y: Float, z: Float, w: Float) { header(name, 4); value(x); value(y); value(z); value(w) }
+    override fun set(name: String, vararg v: Float) {
+        arrays++
+        header(name, v.size)
+        for (f in v) value(f)
+    }
+}
+
+/** Fixed synthetic chart, simulated input, no driver or display. */
+fun playBench() {
+    val gfx = BenchGraphics()
+    val w = World(gfx)
+    w.guitarist = SimPlayer(3, spreadMs = 14.0)
+    w.run(0.5)
+    w.press("song song")
+    w.run(0.2)
+    w.press("play")
+    w.run(10.0)
+    val before = gfx.draws
+    gfx.arrays = 0; gfx.uniforms = 0; gfx.signature = 0
+    val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
+        ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
+    val profile = FrameProfile(1200)
+    w.game.profile = profile
+    val startBytes = bean?.currentThreadAllocatedBytes ?: 0L
+    w.run(20.0)
+    val bytes = (bean?.currentThreadAllocatedBytes ?: 0L) - startBytes
+    w.game.profile = null
+    check(profile.count == 1200 && w.game.playing && gfx.draws > before)
+    println("synthetic host 1600x900 draws=${gfx.draws - before} ${profile.summary()}")
+    println("uniforms=${gfx.uniforms} arrays=${gfx.arrays} signature=${gfx.signature} hostBytes/frame=${if (bean == null) "n/a" else bytes / profile.count}")
 }
 
 /** film <page.html> <seconds before> <frames> <steps>: many frames in a row, for measuring how the picture flickers. */
@@ -297,6 +347,66 @@ val neckTest = suite("neck") {
 }
 
 val gameTest = suite("game") {
+    case("menu refusal sounds once per failed open, not on refresh, cancellation or lost focus") {
+        val w = World()
+        var samples = 0
+        w.heardOut = { block -> samples += block.count { it > 0.15f } }
+        w.run(0.3)
+        check(samples == 0)
+        w.source.fail = "Synthetic unavailable chart"
+        repeat(2) { i ->
+            w.press("song song")
+            w.run(0.3)
+            check(samples == (i + 1) * 9600) { "refusal samples: $samples" }
+        }
+        for (cancel in listOf(true, false)) {
+            val pending = mutableListOf<() -> Unit>()
+            w.deferred = pending
+            w.press("song song")
+            check(w.has("give up"))
+            if (cancel) w.press("give up") else w.game.away()
+            w.deferred = null
+            pending.forEach { it() }
+            w.run(0.3)
+            check(samples == 19200)
+        }
+    }
+    case("menu transitions sound once and focus loss discards the tail") {
+        val w = World()
+        w.run(0.3)
+        var heard = 0
+        // Ignore Player's alternating keep-awake pulse on otherwise silent blocks.
+        w.heardOut = { block -> heard += block.count { it > 0.05f } }
+        w.press("settings")
+        w.run(0.3)
+        check(heard == 9600) { "samples: $heard" }
+        var negative = false
+        w.heardOut = { block -> if (block.any { it < -0.05f }) negative = true }
+        w.press("back")
+        check(negative)
+        w.game.away()
+        w.heardOut = { block -> check(block.all { abs(it) < 0.001f }) }
+        w.run(0.2)
+        val voice = MenuVoice(w)
+        voice.play(voice.enter, 0f)
+        val out = FloatArray(128)
+        voice.mix(out, 64)
+        check(out.all { it == 0f })
+    }
+    case("uniform fast paths survive delegation and match the array backend") {
+        val direct = BenchGraphics()
+        val delegated: Gfx = Lent(direct)
+        val reference = BenchGraphics()
+        val values = floatArrayOf(-0f, 0.25f, -2f, 3f, 8f)
+        delegated.set("a", -0f)
+        delegated.set("a", -0f, 0.25f)
+        delegated.set("a", -0f, 0.25f, -2f)
+        delegated.set("a", -0f, 0.25f, -2f, 3f)
+        delegated.set("a", *values)
+        for (n in 1..5) reference.set("a", *values.copyOf(n))
+        check(direct.uniforms == 5 && direct.arrays == 1)
+        check(reference.arrays == 5 && direct.signature == reference.signature)
+    }
     fun world(name: String, body: World.() -> Unit) = case(name) { World().body() }
     fun World.toSong() { run(0.1); press("song song"); run(0.1); same(true, has("play"), "the song's page") }
     fun World.pendingAudio(decode: () -> Unit = {}): MutableList<() -> Unit> {

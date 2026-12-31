@@ -50,7 +50,7 @@ internal class Desk(val g: Gfx, val host: Host) {
     private var turn = 0
 
     /** Does [job] elsewhere and then [then] here. With [saying], the player waits for it, and may turn back. */
-    fun <T> away(saying: String?, job: () -> T, then: (T) -> Unit) {
+    fun <T> away(saying: String?, job: () -> T, failed: () -> Unit = {}, then: (T) -> Unit) {
         if (saying != null) { if (busy != null) return; busy = saying }
         val mine = if (saying != null) ++turn else 0
         host.work {
@@ -59,7 +59,7 @@ internal class Desk(val g: Gfx, val host: Host) {
             done += {
                 if (saying == null || mine == turn) {
                     if (saying != null) { busy = null; note = null }
-                    r.fold(then) { note = it.message }
+                    r.fold(then) { note = it.message; failed() }
                 }
             }
         }

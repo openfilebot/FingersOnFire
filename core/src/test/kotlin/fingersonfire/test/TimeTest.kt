@@ -7,6 +7,7 @@ import kotlin.math.sqrt
 import fingersonfire.chart.*
 import fingersonfire.time.ClockMap
 import fingersonfire.time.SongClock
+import fingersonfire.game.FramePacing
 
 private const val RATE = 48_000
 private const val PAIR = 50_000_000L // a pair every 50 ms
@@ -23,6 +24,76 @@ private fun errors(map: ClockMap, n: Int, heard: (Int) -> Double, reported: (Int
 private fun rms(v: List<Double>) = sqrt(v.sumOf { it * it } / v.size)
 
 val timeTest = suite("time") {
+    case("pacing follows a live 120 to 60 Hz transition without dropping resolution") {
+        val pacing = FramePacing()
+        pacing.open(120f)
+        var at = BOOT
+        pacing.sample(at, true)
+        repeat(90) { at += 8_333_333L; check(!pacing.sample(at, true)) }
+        check(pacing.refresh(60f))
+        repeat(180) { at += 16_666_667L; check(!pacing.sample(at, true)) }
+    }
+    case("pacing recognizes sustained alternate vsync misses after switching to 120 Hz") {
+        val pacing = FramePacing()
+        pacing.open(60f)
+        var at = BOOT
+        pacing.sample(at, true)
+        repeat(90) { at += 16_666_667L; check(!pacing.sample(at, true)) }
+        check(pacing.refresh(120f))
+        var drops = 0
+        repeat(181) { at += 16_666_667L; if (pacing.sample(at, true)) drops++ }
+        same(1, drops)
+    }
+    case("pacing retains the strict 20 percent boundary and discards partial windows on mode change") {
+        val pacing = FramePacing()
+        pacing.open(120f)
+        var at = BOOT
+        pacing.sample(at, true)
+        repeat(179) { at += 16_666_667L; check(!pacing.sample(at, true)) }
+        check(pacing.refresh(90f))
+        at += 20_000_000L
+        check(!pacing.sample(at, true))
+        for (misses in 36..37) repeat(180) { i ->
+            at += if (i < misses) 22_222_222L else 11_111_111L
+            if (i == 90) {
+                check(!pacing.refresh(90f) && !pacing.refresh(0f) && !pacing.refresh(Float.NaN))
+                same(90f, pacing.refreshHz)
+            }
+            same(i == 179 && misses == 37, pacing.sample(at, true))
+        }
+    }
+    case("frame profiler skips non-play frames and reports nearest-rank percentiles") {
+        val p = fingersonfire.game.FrameProfile(100)
+        p.begin(); p.end(); p.submitted(0, 0, 0, 0, 0, 1)
+        check(p.count == 0)
+        for (i in 100 downTo 1) {
+            p.begin(); p.drawing(); p.end()
+            val at = BOOT + (100 - i) * 16_666_667L
+            p.submitted(i * 1000L, at, at + 16_666_667L, at + 190_000L, at, at + i * 2000L)
+        }
+        p.begin(); p.drawing(); p.end(); p.submitted(0, 0, 0, 0, 0, 1)
+        check(p.count == 100)
+        check(p.summary().endsWith("cpuThroughSwap=50/95/99 swap=100/190/198 lateSubmit=5"))
+    }
+    case("frame profiler distinguishes callback gaps, predicted gaps and deadline crossings") {
+        val p = fingersonfire.game.FrameProfile(4, 100f)
+        fun record(ms: Long, expected: Long, budget: Long) {
+            val at = BOOT + ms * 1_000_000
+            p.begin(); p.drawing(); p.end()
+            p.submitted(1000, at, BOOT + expected * 1_000_000, at + budget * 1_000_000,
+                at + 2_000_000, at + 4_000_000)
+        }
+        record(0, 10, 4)
+        check("callbackGap=n/a expectedGap=n/a" in p.summary())
+        record(20, 20, -1)
+        record(30, 50, 1)
+        record(40, 60, 2)
+        val result = p.summary()
+        check("callbackGap=10000/20000/20000 expectedGap=10000/30000/30000" in result)
+        check("longCallbacks=1 longExpected=1" in result)
+        check("lateAtEntry=1 lateDuringDraw=1 lateDuringSwap=1" in result)
+        check(result.endsWith("lateSubmit=3"))
+    }
     val drift = 1 + 120e-6
     fun line(k: Int) = k * 0.05 * RATE * drift
     case("a steady output is followed to a hundredth of a millisecond, after 104 days of uptime") {

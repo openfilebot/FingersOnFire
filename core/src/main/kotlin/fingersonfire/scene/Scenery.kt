@@ -52,7 +52,7 @@ class Scenery(private val g: Gfx) {
         g.use(gear.shader)
         common()
         stage.draw(seen, Highway.FACING, music)
-        for ((name, one) in listOf("character" to gear.character, "guitar" to gear.guitar)) { val at = stage.spot(name) ?: continue; if (one != null) { one.pose((t % 100_000).toFloat(), music); one.draw(seen, Mat4.times(Highway.FACING, at), music) } }
+        gear.drawAttachments(seen, (t % 100_000).toFloat(), music)
         return target
     }
 

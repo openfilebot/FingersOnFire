@@ -71,6 +71,8 @@ interface Source {
 
 /** What the game needs from the device. */
 interface Host {
+    /** Short 48 kHz mono signed little-endian PCM16 assets. */
+    fun menuSound(name: String): ByteArray = byteArrayOf()
     val rate: Int
     val store: Store
     val pictures: Pictures

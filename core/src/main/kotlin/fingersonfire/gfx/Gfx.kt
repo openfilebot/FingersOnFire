@@ -29,6 +29,12 @@ interface Gfx {
     /** Draws into [target] from here on; 0 is the screen. */
     fun begin(target: Int, width: Int, height: Int, clear: FloatArray? = null)
     fun use(shader: Int)
+    // Android overrides these to avoid creating a vararg array for every scalar or vector.
+    // Recording backends can still implement just the general case.
+    fun set(name: String, x: Float) = set(name, v = floatArrayOf(x))
+    fun set(name: String, x: Float, y: Float) = set(name, v = floatArrayOf(x, y))
+    fun set(name: String, x: Float, y: Float, z: Float) = set(name, v = floatArrayOf(x, y, z))
+    fun set(name: String, x: Float, y: Float, z: Float, w: Float) = set(name, v = floatArrayOf(x, y, z, w))
     fun set(name: String, vararg v: Float)
     fun matrix(name: String, m: FloatArray)
     fun texture(name: String, unit: Int, texture: Int)
