@@ -19,7 +19,7 @@ import fingersonfire.rules.Grade
 
 /** What the highway shows beside the chart: how strikes went, and how the player is doing. */
 class Show(strikes: Int) {
-    val grades = arrayOfNulls<Grade>(strikes)
+    val grades = ChartGrades(strikes)
     /** Song time at which each strike was settled. */
     val at = JudgementTimes(strikes)
     var streak = 0

@@ -8,6 +8,56 @@ import fingersonfire.chart.fill
 import fingersonfire.gfx.*
 import fingersonfire.rules.Grade
 
+/** The drawing thread owns both grades and the overview. A replacement or loop
+ * clear removes the old contribution before adding the new one. */
+class ChartGrades(override val size: Int) : AbstractList<Grade?>() {
+    private val values = arrayOfNulls<Grade>(size)
+    private var part: Part? = null
+    private var populated = 0
+    internal var hits = IntArray(0)
+        private set
+    internal var total = IntArray(0)
+        private set
+
+    override fun get(index: Int) = values[index]
+
+    fun fill(grade: Grade?) {
+        values.fill(grade)
+        populated = if (grade == null) 0 else size
+        part = null // Rebuild once on the next chart draw.
+    }
+
+    operator fun set(index: Int, grade: Grade?) {
+        val old = values[index]
+        if (old == grade) return
+        val delta = (if (grade == null) 0 else 1) - (if (old == null) 0 else 1)
+        populated += delta
+        values[index] = grade
+        val p = part ?: return
+        val bin = bin(p, index)
+        total[bin] += delta
+        if (old != null && old.points > 0) hits[bin]--
+        if (grade != null && grade.points > 0) hits[bin]++
+    }
+
+    private fun bin(p: Part, i: Int) =
+        ((p.strikes[i].time / p.length) * total.size).toInt().coerceIn(0, total.lastIndex)
+
+    internal fun prepare(p: Part, bins: Int) {
+        if (part === p && total.size == bins) return
+        part = p
+        hits = IntArray(bins)
+        total = IntArray(bins)
+        if (populated == 0) return
+        for (i in values.indices) {
+            val grade = values[i] ?: continue
+            val bin = bin(p, i)
+            total[bin]++
+            if (grade.points > 0) hits[bin]++
+        }
+    }
+}
+
 /** The whole picture while playing: the world with its glow, the song chart along the top, and the figures. */
 class Screen(private val g: Gfx, part: Part, private val width: Int, private val height: Int, gear: Gear, strings: Array<FloatArray> = Look.CLASSIC, neck: Neck = Neck.FRETS) {
     /** How the neck lies: frets across with the low string at the top or at the bottom, or strings as lanes. */
@@ -147,11 +197,11 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         val step = wide / density.size
         val here = (now / part.length * density.size)
         // How each stretch went, where it has been played.
-        val went = FloatArray(density.size); val of = IntArray(density.size)
-        part.strikes.forEachIndexed { i, s -> show.grades[i]?.let { gr -> val k = ((s.time / part.length) * density.size).toInt().coerceIn(0, density.size - 1); of[k]++; if (gr.points > 0) went[k] += 1f } }
+        show.grades.prepare(part, density.size)
+        val of = show.grades.total
         for (k in density.indices) {
             val h = max(2 * u, density[k] * (chartHigh - 6 * u))
-            val c = if (of[k] > 0) mix(BAD, GOOD, went[k] / of[k]) else if (k < here) DIM else mix(look(look.b), look(look.c), density[k])
+            val c = if (of[k] > 0) mix(BAD, GOOD, show.grades.hits[k].toFloat() / of[k]) else if (k < here) DIM else mix(look(look.b), look(look.c), density[k])
             box(left + k * step + 0.5f * u, bottom - h, step - 1.4f * u, h, c, if (k < here && of[k] == 0) 0.5f else 0.95f, c, 0.55f, 1.5f * u)
         }
         val x = at(now)

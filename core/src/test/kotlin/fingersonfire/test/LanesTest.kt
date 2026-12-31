@@ -5,6 +5,36 @@ import fingersonfire.rules.Grade
 import fingersonfire.scene.*
 
 val lanesTest = suite("lanes") {
+    case("overview matches a full recount after resizing, changing parts and clearing grades") {
+        val times = listOf(-0.1, 0.0, 0.5, 0.5, 1.0, 2.0)
+        fun chart(length: Double) = Part(PartInfo("test", "summary", false, emptyList(), 0, "", null), length,
+            times.map { Strike(it, listOf(Note(0, 1, 0.1))) }, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        val grades = Show(times.size).grades
+        grades[2] = Grade.GOOD
+        for (part in listOf(chart(1.0), chart(2.0))) for (n in listOf(3, 7, 3)) {
+            fun verify() {
+                grades.prepare(part, n)
+                val total = IntArray(n)
+                val hits = IntArray(n)
+                for (i in times.indices) {
+                    val grade = grades[i] ?: continue
+                    val k = (times[i] / part.length * n).toInt().coerceIn(0, n - 1)
+                    total[k]++
+                    if (grade.points > 0) hits[k]++
+                }
+                check(total.contentEquals(grades.total) && hits.contentEquals(grades.hits))
+            }
+            verify()
+            for (grade in listOf(Grade.GREAT, Grade.GREAT, Grade.UNHEARD, Grade.WRONG, null, Grade.GOOD))
+                for (i in times.indices) { grades[i] = grade; verify() }
+            grades.fill(null)
+            verify()
+            check(grades.total.sum() == 0)
+            grades.fill(Grade.GOOD)
+            verify()
+            check(grades.hits.sum() == times.size)
+        }
+    }
     case("chord candidates match full scan across block edges, loops and seeks") {
         val reference = DoubleArray(131)
         val times = JudgementTimes(reference.size)
@@ -94,6 +124,20 @@ val lanesTest = suite("lanes") {
         val ns = if (cpu) (clock.currentThreadCpuTime - begin) / 160 else -1L
         println("        mixed chords reads/frame=${mixed.reads / 160} cpuNs/frame=$ns hash=$hash")
         check(mixed.reads < 160 * 400)
+        val screen = Screen(g, part, 1600, 900, Gear(g, Worn(), PICTURES, Look.STORM), neck = Screen.Neck.LANES)
+        screen.road.plain = true
+        fun picture(i: Int) {
+            val index = ((i / 3) * 173) % strikes.size
+            show.grades[index] = when (i % 3) { 0 -> Grade.GREAT; 1 -> Grade.WRONG; else -> null }
+            screen.draw(times[i % times.size], i / 60.0, show)
+        }
+        repeat(32) { picture(it) }
+        strikes.reads = 0; hash = 0
+        val screenStart = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(160) { picture(it + 32) }
+        val screenBytes = (bean?.currentThreadAllocatedBytes ?: 0L) - screenStart
+        println("        full screen reads/frame=${strikes.reads / 160} bytes=${screenBytes / 160} hash=$hash")
+        check(strikes.reads < 160 * 400)
     }
     case("low string is leftmost, high string rightmost") {
         same(0, Lanes.of(0)); same(5, Lanes.of(5))
