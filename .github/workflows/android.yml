@@ -131,26 +131,92 @@ jobs:
           path: unit-tests.log
           if-no-files-found: ignore
 
+      # versionCode is the run number (monotonic, so installs upgrade in place);
+      # versionName follows the tag scheme v1.0.N-<sha> (see RELEASING.md).
+      - name: Determine APK version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v1.0.* ]]; then
+            N=$(echo "${GITHUB_REF_NAME}" | sed -E 's/^v1\.0\.([0-9]+).*/\1/')
+            echo "name=1.0.${N}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=1.0.0-dev.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      # Real release signing, only when the owner has added the keystore secrets
+      # (see RELEASING.md). Absent secrets this is a no-op and :app debug-signs
+      # the release build, so the APK stays installable.
+      - name: Decode release keystore (if provided)
+        env:
+          FOF_KEYSTORE_B64: ${{ secrets.FOF_KEYSTORE_BASE64 }}
+          FOF_KEYSTORE_PASSWORD: ${{ secrets.FOF_KEYSTORE_PASSWORD }}
+          FOF_KEY_PASSWORD: ${{ secrets.FOF_KEY_PASSWORD }}
+          FOF_KEY_ALIAS: ${{ secrets.FOF_KEY_ALIAS }}
+        run: |
+          if [ -n "$FOF_KEYSTORE_B64" ]; then
+            echo "$FOF_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "FOF_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "FOF_KEYSTORE_PASSWORD=$FOF_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "FOF_KEY_PASSWORD=$FOF_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "FOF_KEY_ALIAS=$FOF_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "Release keystore decoded — release builds will be properly signed."
+          else
+            echo "No FOF_KEYSTORE_BASE64 secret — release builds use the debug-signing fallback."
+          fi
+
+      # Every build below stages its APK into release-apks/ immediately: a later
+      # -Pabi invocation replaces (not adds to) the apk/<buildType> output dir.
       - name: Build the debug APK
-        run: ./gradlew -p app assembleDebug --stacktrace
+        run: |
+          ./gradlew -p app assembleDebug -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }} --stacktrace
+          mkdir -p "$GITHUB_WORKSPACE/release-apks" && cp app/build/outputs/apk/debug/fingersonfire-app-debug.apk "$GITHUB_WORKSPACE/release-apks/"
 
       - name: Upload the APK
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: app/build/outputs/apk/debug/fingersonfire-app-debug.apk
+          path: release-apks/fingersonfire-app-debug.apk
           if-no-files-found: error
 
-      # For an x86_64 Googlebook, ChromeOS device or emulator. It runs after the upload above:
-      # enabling splits replaces, not adds, the APK output.
-      - name: Build the x86_64 APK
-        run: ./gradlew -p app assembleDebug -Pabi=x86_64 --stacktrace
+      # Universal minified release APK (every ABI in one file): the primary asset.
+      - name: Build the universal release APK
+        run: |
+          ./gradlew -p app assembleRelease -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }} --stacktrace
+          cp app/build/outputs/apk/release/fingersonfire-app-release.apk "$GITHUB_WORKSPACE/release-apks/"
 
-      - name: Upload the x86_64 APK
+      - name: Upload the release APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-x86_64
-          path: app/build/outputs/apk/debug/fingersonfire-app-x86_64-debug.apk
+          name: app-release
+          path: release-apks/fingersonfire-app-release.apk
+          if-no-files-found: error
+
+      # arm64-only release APK: what most phones should download.
+      - name: Build the arm64 release APK
+        run: |
+          ./gradlew -p app assembleRelease -Pabi=arm64-v8a -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }} --stacktrace
+          cp app/build/outputs/apk/release/fingersonfire-app-arm64-v8a-release.apk "$GITHUB_WORKSPACE/release-apks/"
+
+      - name: Upload the arm64 release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-arm64
+          path: release-apks/fingersonfire-app-arm64-v8a-release.apk
+          if-no-files-found: error
+
+      # x86_64 release APK for a Googlebook, ChromeOS device or emulator. Last:
+      # enabling splits replaces, not adds, the APK output.
+      - name: Build the x86_64 release APK
+        run: |
+          ./gradlew -p app assembleRelease -Pabi=x86_64 -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }} --stacktrace
+          cp app/build/outputs/apk/release/fingersonfire-app-x86_64-release.apk "$GITHUB_WORKSPACE/release-apks/"
+
+      - name: Upload the x86_64 release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-x86_64
+          path: release-apks/fingersonfire-app-x86_64-release.apk
           if-no-files-found: error
 
   # Tag pushes only: the APK built above is published as a GitHub Release asset.
@@ -173,10 +239,22 @@ jobs:
           name: app-debug
           path: apks
 
-      - name: Download the x86_64 APK
+      - name: Download the release APKs
         uses: actions/download-artifact@v4
         with:
-          name: app-debug-x86_64
+          name: app-release
+          path: apks
+
+      - name: Download the arm64 release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: app-release-arm64
+          path: apks
+
+      - name: Download the x86_64 release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: app-release-x86_64
           path: apks
 
       - name: Publish the release
@@ -185,7 +263,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           {
-            echo "Debug APKs built by GitHub Actions."
+            echo "APKs built by GitHub Actions: universal + arm64-v8a + x86_64 release (R8-minified), plus the universal debug fallback."
             echo
             for APK in apks/*.apk; do
               echo "- \`$(basename "$APK")\` sha256 \`$(sha256sum "$APK" | cut -d' ' -f1)\`"

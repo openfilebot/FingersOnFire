@@ -43,5 +43,4 @@ tools/film.sh name 20 90 played,song_night-drive,play            # counts flashe
 tools/flashes-all.sh arcade song_night-drive                     # the same through a whole song
 ```
 
-`docs/6-BUILDING.md` says how to make the app; `docs/7-RELEASE.md` what is left before it can be published,
-**including everything that could not be tried without a device.**
+[RELEASING.md](RELEASING.md) says how to cut a release: signed `v1.0.N-<sha>` tag, then the GitHub release the `android` workflow fills with universal, arm64-v8a and x86_64 APKs.

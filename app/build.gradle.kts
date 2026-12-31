@@ -32,8 +32,9 @@ android {
         applicationId = "app.fingersonfire"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI passes -PversionCode/-PversionName (run number / release tag); defaults are for local builds.
+        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("versionName").orNull ?: "1.0.0"
         // Read by MainActivity from the manifest.
         manifestPlaceholders["walletProject"] = mine("wallet.projectId")
         manifestPlaceholders["indexUrl"] = mine("index.url", "https://rpc.rabdi.db-chain.testnet.arkiv.network")
@@ -45,14 +46,22 @@ android {
     // The game itself is the core, taken as source: one module, no library in between.
     sourceSets["main"].kotlin.srcDir("../core/src/main/kotlin")
 
-    val key = mine("release.store")
-    if (key.isNotEmpty()) signingConfigs.create("release") { storeFile = file(key); storePassword = mine("release.storePassword"); keyAlias = mine("release.key"); keyPassword = mine("release.keyPassword") }
+    // Real signing from local.properties, or from FOF_KEYSTORE_* env (CI decodes the secret there).
+    fun envOrMine(env: String, prop: String) = System.getenv(env)?.trim()?.ifEmpty { null } ?: mine(prop)
+    val key = envOrMine("FOF_KEYSTORE_PATH", "release.store")
+    if (key.isNotEmpty()) signingConfigs.create("release") {
+        storeFile = file(key)
+        storePassword = envOrMine("FOF_KEYSTORE_PASSWORD", "release.storePassword")
+        keyAlias = envOrMine("FOF_KEY_ALIAS", "release.key")
+        keyPassword = envOrMine("FOF_KEY_PASSWORD", "release.keyPassword")
+    }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release")
+            // No keystore configured (CI without secrets): debug-sign so the APK is installable, never unsigned.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
