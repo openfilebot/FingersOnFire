@@ -6,3 +6,4 @@ local.properties
 .DS_Store
 _deps/
 app/src/main/jniLibs/
+projectid.txt
