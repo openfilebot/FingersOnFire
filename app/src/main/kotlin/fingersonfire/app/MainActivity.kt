@@ -112,9 +112,14 @@ class MainActivity : Activity(), Host {
         if (visible) guitar.listen(listening)
     }
 
+    @Volatile override var previewAllowed = false
+        private set
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            .setOnAudioFocusChangeListener { if (it == AudioManager.AUDIOFOCUS_LOSS || it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) drawing.post { g -> g.away() } }.build()
+            .setOnAudioFocusChangeListener {
+                previewAllowed = visible && it == AudioManager.AUDIOFOCUS_GAIN
+                if (it == AudioManager.AUDIOFOCUS_LOSS || it == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) drawing.post { g -> g.away() }
+            }.build()
     }
 
     // ---- the window
@@ -165,13 +170,14 @@ class MainActivity : Activity(), Host {
     override fun onStart() {
         super.onStart()
         visible = true
-        audio.requestAudioFocus(focus)
+        previewAllowed = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         speaker.open()
         guitar.listen(listening)
     }
 
     override fun onStop() {
         visible = false
+        previewAllowed = false
         drawing.post { it.away() }
         guitar.listen(false)
         speaker.close()

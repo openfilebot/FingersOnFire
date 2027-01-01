@@ -62,6 +62,7 @@ class SampleSource(private val decoder: Decoder) : Source {
 
 /** The game on a device that is not there: its time, its sound and its picture go by as fast as they can be worked out. */
 class World(val g: Gfx = Blind(), override val store: MapStore = MapStore(), override val source: SampleSource = SampleSource(SampleSong.decoder), val width: Int = 1600, val height: Int = 900, known: Boolean = true, checked: Boolean = true) : Host {
+    override var previewAllowed = true
     override fun menuSound(name: String) = ByteArray(9600) { if (it % 2 == 0) 0 else when (name) {
         "enter" -> 16
         "back" -> -16
@@ -517,6 +518,62 @@ val gameTest = suite("game") {
         same("Preparing audio", says("news"))
         same(1, jobs.size)
         return jobs
+    }
+    world("song preview waits for audio, respects focus and stops on leaving") {
+        var count = 0
+        val jobs = pendingAudio { count++ }
+        deferred = null
+        run(0.2)
+        var loud = false
+        heardOut = { block -> if (block.any { abs(it) > 0.001f }) loud = true }
+        run(0.2)
+        same(0, count); same(false, loud)
+        previewAllowed = false
+        game.away()
+        jobs.single()()
+        run(0.2)
+        same(false, loud)
+        previewAllowed = true
+        run(1.5)
+        same(true, loud); same(1, count); same(0, Catalog(store).plays("song"))
+        press("back"); run(0.2)
+        loud = false
+        run(0.2); same(false, loud)
+    }
+    world("song preview continues through difficulty changes, switches recordings and stops before play") {
+        run(0.3)
+        val sample = source.open("song", rate)
+        source.cards = source.cards + SongCard("other", "Other", "", 38.0, null)
+        source.browseSong = { id, _ ->
+            val value = if (id == "song") 16384 else -16384
+            val stereo = ShortArray(4 * rate) { if (it % 2 == 0) value.toShort() else 0 }
+            Opened(id, "", sample.parts, emptyList(), Mix(listOf(Pcm(rate, stereo))), listOf("Song"), null, emptyMap())
+        }
+        toSong(); run(0.3)
+        var left = 0f
+        heardOut = { left = it[0]; check(abs(it[1]) < 0.001f) }
+        press("arcade"); press("level Easy")
+        check(left > 0.24f) { "preview restarted or stopped: $left" }
+        same(false, game.playing); same(0, Catalog(store).plays("song"))
+        press("arcade other"); run(0.3)
+        check(left < -0.24f)
+        press("by keys"); press("start")
+        same(true, game.playing)
+        check(abs(left) < 0.001f) { "preview overlapped the count-in: $left" }
+    }
+    case("song preview loops short stereo stems with fades and honors mute") {
+        val mix = Mix(listOf(Pcm(100, ShortArray(200) { 16384 }), Pcm(100, ShortArray(60) { -8192 })))
+        val song = Opened("Fixture", "", emptyList(), emptyList(), mix, listOf("A", "B"), null, emptyMap())
+        val voice = SongPreview()
+        val out = FloatArray(400)
+        voice.select(song, 0.5f)
+        voice.render(out, 200)
+        same(0.0625f, out[40]); same(0.125f, out[100])
+        check(out[0] < out[40] && out[198] < out[100])
+        for (i in 0 until 200) same(out[i], out[i + 200])
+        voice.select(song, 0f)
+        out.fill(0f); voice.render(out, 200)
+        check(out.all { it == 0f })
     }
     world("fast load: a playable page precedes decoding and an early Play starts exactly once") {
         var count = 0

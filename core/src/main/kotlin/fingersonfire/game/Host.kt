@@ -71,6 +71,8 @@ interface Source {
 
 /** What the game needs from the device. */
 interface Host {
+    /** Automatic song previews require foreground audio focus. */
+    val previewAllowed: Boolean get() = true
     /** Short 48 kHz mono signed little-endian PCM16 assets. */
     fun menuSound(name: String): ByteArray = byteArrayOf()
     val rate: Int

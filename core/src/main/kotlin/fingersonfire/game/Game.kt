@@ -24,6 +24,7 @@ class Game(g: Gfx, private val host: Host) {
 
     private val d = Desk(g, host)
     private val menu = MenuVoice(host)
+    private val preview = SongPreview()
     private var focusEpoch = 0
     private var refused = false
     private val ui = d.ui
@@ -41,6 +42,7 @@ class Game(g: Gfx, private val host: Host) {
      */
     fun render(out: FloatArray, n: Int): Long {
         val made = d.render(out, n)
+        if (host.previewAllowed) preview.render(out, n)
         menu.mix(out, n)
         return made
     }
@@ -85,7 +87,7 @@ class Game(g: Gfx, private val host: Host) {
     var reader = false
 
     /** The player went elsewhere: the song waits. */
-    fun away() { focusEpoch++; menu.stop(); play?.pause() }
+    fun away() { focusEpoch++; preview.stop(); menu.stop(); play?.pause() }
 
     val settings get() = d.settings
     val playing get() = play != null
@@ -143,6 +145,10 @@ class Game(g: Gfx, private val host: Host) {
         }
         if (busy != null || refreshing && at == At.HOME) waiting(if (host.wallet.asking) "Confirm in your wallet" else busy ?: "Looking for your songs", busy != null)
         ui.end()
+        val selected = if (at == At.SONG || at == At.ARCADE && songId == lobbySong) song else null
+        if (selected != null && selected.ready && host.previewAllowed && starting == null && afterAudio == null && d.settings.songLevel > 0f) {
+            preview.select(selected, d.settings.songLevel)
+        } else preview.stop()
         if (at.hears || d.settings.songLevel <= 0f) menu.stop()
         else if (refused && prior == at) menu.play(menu.refused, d.settings.songLevel)
         else if (prior != at && !prior.hears && prior != At.WELCOME) {
