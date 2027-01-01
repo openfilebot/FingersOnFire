@@ -1,5 +1,6 @@
 package fingersonfire.scene
 
+import java.util.BitSet
 import kotlin.math.max
 import kotlin.math.min
 import fingersonfire.chart.Part
@@ -13,7 +14,7 @@ import fingersonfire.rules.Grade
 class ChartGrades(override val size: Int) : AbstractList<Grade?>() {
     private val values = arrayOfNulls<Grade>(size)
     private var part: Part? = null
-    private var populated = 0
+    private val graded = BitSet(size)
     internal var hits = IntArray(0)
         private set
     internal var total = IntArray(0)
@@ -21,9 +22,20 @@ class ChartGrades(override val size: Int) : AbstractList<Grade?>() {
 
     override fun get(index: Int) = values[index]
 
+    internal fun lastGradedBefore(end: Int) = graded.previousSetBit(end - 1)
+
+    /** Sorted strikes: visit only graded notes in the suffix, updating the overview as usual. */
+    internal fun clearAfter(chart: Part, cutoff: Double) {
+        var k = lastGradedBefore(chart.strikes.size)
+        while (k >= 0 && chart.strikes[k].time > cutoff) {
+            this[k] = null
+            k = lastGradedBefore(k)
+        }
+    }
+
     fun fill(grade: Grade?) {
         values.fill(grade)
-        populated = if (grade == null) 0 else size
+        graded.set(0, size, grade != null)
         part = null // Rebuild once on the next chart draw.
     }
 
@@ -31,7 +43,7 @@ class ChartGrades(override val size: Int) : AbstractList<Grade?>() {
         val old = values[index]
         if (old == grade) return
         val delta = (if (grade == null) 0 else 1) - (if (old == null) 0 else 1)
-        populated += delta
+        if (delta != 0) graded.set(index, grade != null)
         values[index] = grade
         val p = part ?: return
         val bin = bin(p, index)
@@ -48,7 +60,7 @@ class ChartGrades(override val size: Int) : AbstractList<Grade?>() {
         part = p
         hits = IntArray(bins)
         total = IntArray(bins)
-        if (populated == 0) return
+        if (graded.isEmpty) return
         for (i in values.indices) {
             val grade = values[i] ?: continue
             val bin = bin(p, i)
@@ -111,11 +123,31 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
     private val paletteC = FloatArray(3)
     // box() copies RGB into the panel batch immediately; no instance retains this buffer.
     private val chartColor = FloatArray(3)
+    private val clearBlack = floatArrayOf(0f, 0f, 0f, 1f)
+    private val pixels = Mat4.pixels(width.toFloat(), height.toFloat())
 
     val road get() = highway
     internal val chartTime = ChartTimeText()
     private val playerScore = ScoreText()
     private val rivalScore = ScoreText()
+
+    // Keep just the current value: a long streak must not grow the cache.
+    private class Counter(private val format: (Int) -> String) {
+        private var value = 0
+        private var text = ""
+        fun label(n: Int): String {
+            if (value != n || text.isEmpty()) {
+                text = format(n)
+                value = n
+            }
+            return text
+        }
+    }
+    private val streak = Counter { it.toString() }
+    private val multiplier = Counter { "X$it" }
+    private val speed = Counter { "$it%" }
+    private var caption = ""
+    private var captionLabel = ""
 
     /** The one effect to show for every hit, or null for the usual choice. */
     var only: String? by highway::show1
@@ -169,7 +201,7 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
 
     /** Draws a whole frame onto the screen; the interface may be drawn over it. */
     fun draw(now: Double, time: Double, show: Show, profile: FrameProfile? = null) {
-        g.begin(world, width, height, floatArrayOf(0f, 0f, 0f, 1f))
+        g.begin(world, width, height, clearBlack)
         highway.draw(world, now, time, show, profile)
         bloom()
         g.begin(flat, width, height)
@@ -185,7 +217,7 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         val low = show.run?.takeIf { it.low }?.let { if (highway.calm) 0.17f else 0.17f + 0.06f * kotlin.math.sin(time * 2 * Math.PI / 1.5).toFloat() } ?: 0f
         g.set("uEdge", low, low * 0.03f, low * 0.08f)
         g.draw(quad)
-        g.begin(0, width, height, floatArrayOf(0f, 0f, 0f, 1f))
+        g.begin(0, width, height, clearBlack)
         g.use(smooth)
         g.texture("uPic", 0, flat)
         g.set("uPixel", 1f / width, 1f / height)
@@ -197,13 +229,12 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         chart(now, show)
         if (show.run?.over != true) figures(now, show)
         show.run?.let { arcade(it) }
-        val m = Mat4.pixels(width.toFloat(), height.toFloat())
         g.state(Blend.ALPHA)
         g.use(panel)
-        g.matrix("uVP", m)
+        g.matrix("uVP", pixels)
         panels.draw(g, quad)
         g.use(text)
-        g.matrix("uVP", m)
+        g.matrix("uVP", pixels)
         g.texture("uFont", 0, fontPic)
         g.set("uShade", 0.5f)
         letters.draw(g, quad)
@@ -282,20 +313,23 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
         val hot = mix(paletteB, paletteC, show.heat)
         val run = show.run
         val tall = (if (show.practising) 118 * u else if (show.streak > 0) 224 * u else 108 * u) + if (run != null) 40 * u else 0f
-        val wide = max(210 * u, if (show.streak > 0) font.width("${show.streak}", 64 * u) + font.width("X${show.times}", 40 * u) + 72 * u else 0f)
+        val streakText = streak.label(show.streak)
+        val timesText = multiplier.label(show.times)
+        val streakWidth = if (show.streak > 0) font.width(streakText, 64 * u) else 0f
+        val wide = max(210 * u, if (show.streak > 0) streakWidth + font.width(timesText, 40 * u) + 72 * u else 0f)
         if (!show.quiet) box(24 * u, y - 38 * u, wide, tall, INK, 0.72f, INK, 0.50f, 12 * u, 1f, 0.25f)
         box(width - 234 * u, y - 38 * u, 210 * u, 158 * u, INK, 0.72f, INK, 0.50f, 12 * u, 1f, 0.25f)
         if (show.quiet) Unit else if (show.practising) {
-            write("${show.streak}", 40 * u, y - 2 * u, 58 * u, hot, slant = 0.12f)
+            write(streakText, 40 * u, y - 2 * u, 58 * u, hot, slant = 0.12f)
             write("IN A ROW", 42 * u, y - 22 * u, 12 * u, PALE, 0.65f, spacing = 0.12f)
         } else {
             write(playerScore.label(show.score), 40 * u, y, 34 * u, WHITE, slant = 0.12f)
             write("SCORE", 42 * u, y - 22 * u, 12 * u, PALE, 0.65f, spacing = 0.12f)
         }
         if (show.streak > 0 && !show.practising) {
-            write("${show.streak}", 40 * u, y + 62 * u, 64 * u, hot, slant = 0.12f)
+            write(streakText, 40 * u, y + 62 * u, 64 * u, hot, slant = 0.12f)
             write("STREAK", 42 * u, y + 140 * u, 12 * u, PALE, 0.65f, spacing = 0.12f)
-            write("X${show.times}", 40 * u + font.width("${show.streak}", 64 * u) + 22 * u, y + 84 * u, 40 * u, WHITE, 0.95f, slant = 0.12f)
+            write(timesText, 40 * u + streakWidth + 22 * u, y + 84 * u, 40 * u, WHITE, 0.95f, slant = 0.12f)
         }
         if (!show.practising) {
             // Overdrive filling up, or running out.
@@ -312,10 +346,14 @@ class Screen(private val g: Gfx, part: Part, private val width: Int, private val
             write(rivalScore.label(run.rivalPoints, run.rival.isEmpty()), right, y, 28 * u, WHITE, align = 1f, slant = 0.12f)
             write(if (run.rival.isEmpty()) "TOP OF THE TABLE" else "NEXT: ${run.rival}", right, y - 22 * u, 12 * u, if (run.rival.isEmpty()) GOLD else PALE, 0.8f, 1f, spacing = 0.12f)
         } else {
-        write("${(show.speed * 100).toInt()}%", right, y, 34 * u, WHITE, align = 1f, slant = 0.12f)
-        write("SPEED", right, y - 22 * u, 12 * u, PALE, 0.65f, 1f, spacing = 0.12f)
+            write(speed.label((show.speed * 100).toInt()), right, y, 34 * u, WHITE, align = 1f, slant = 0.12f)
+            write("SPEED", right, y - 22 * u, 12 * u, PALE, 0.65f, 1f, spacing = 0.12f)
         }
-        if (show.caption.isNotEmpty() && font.has(show.caption)) write(show.caption.uppercase(), right, y + 58 * u, 20 * u, PALE, 0.9f, 1f, spacing = 0.05f)
+        if (caption != show.caption) {
+            caption = show.caption
+            captionLabel = if (font.has(caption)) caption.uppercase() else ""
+        }
+        if (captionLabel.isNotEmpty()) write(captionLabel, right, y + 58 * u, 20 * u, PALE, 0.9f, 1f, spacing = 0.05f)
         write(chartTime.label(now, part.length, onScreen = true), right, y + 92 * u, 16 * u, PALE, 0.7f, 1f, spacing = 0.04f)
     }
 

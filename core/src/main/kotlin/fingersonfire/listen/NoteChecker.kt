@@ -69,10 +69,9 @@ class NoteChecker(private val rate: Int, private val low: Boolean = false) {
 
     /** The answer for a pluck at [frame], or null when its sound is not in. */
     fun check(tape: Tape, frame: Long, want: Expected): Heard? {
-        if (!spectrum(tape, frame + (SKIP * rate).toLong(), after) || !spectrum(tape, frame - n - rate / 300, before)) return null
         val highest = midiHz((want.pitches.maxOrNull() ?: 60) + (want.bends.maxOrNull() ?: 0) + 0.0)
         val top = if (low) max(500.0, (harmonics + 0.5) * highest) else max(1500.0, 2.3 * highest)
-        val peaks = peaks(top)
+        val peaks = peaks(tape, frame, top) ?: return null
         var best = judge(peaks, want.pitches, want.repeats)
         // A bent note may be caught anywhere on its way up.
         for (k in 1..(want.bends.maxOrNull() ?: 0)) {
@@ -87,8 +86,7 @@ class NoteChecker(private val rate: Int, private val low: Boolean = false) {
 
     /** The clearest single pitch that has just begun, or null. For playing freely. */
     fun hear(tape: Tape, frame: Long): Int? {
-        if (!spectrum(tape, frame + (SKIP * rate).toLong(), after) || !spectrum(tape, frame - n - rate / 300, before)) return null
-        return instead(peaks(if (low) 900.0 else 3000.0))
+        return instead(peaks(tape, frame, if (low) 900.0 else 3000.0) ?: return null)
     }
 
     /**
@@ -96,8 +94,7 @@ class NoteChecker(private val rate: Int, private val low: Boolean = false) {
      * than [check]: the clearest note is found, its share of the sound taken away, and the rest asked again.
      */
     fun hearAll(tape: Tape, frame: Long): List<Int> {
-        if (!spectrum(tape, frame + (SKIP * rate).toLong(), after) || !spectrum(tape, frame - n - rate / 300, before)) return emptyList()
-        val peaks = peaks(if (low) 900.0 else 2200.0)
+        val peaks = peaks(tape, frame, if (low) 900.0 else 2200.0) ?: return emptyList()
         var left = DoubleArray(peaks.size) { weight(peaks[it], NONE) }
         // The same thing again hardly grows: then all that sounds is asked.
         if (left.sum() < 0.25 * peaks.sumOf { it.size.toDouble() }) left = DoubleArray(peaks.size) { peaks[it].size.toDouble() }
@@ -133,19 +130,19 @@ class NoteChecker(private val rate: Int, private val low: Boolean = false) {
         return size(h) > 2.2f * max(size(h - 1), size(h + 1))
     }
 
-    private fun spectrum(tape: Tape, from: Long, into: FloatArray): Boolean {
+    private fun spectrum(tape: Tape, from: Long, into: FloatArray, bins: Int): Boolean {
         if (!tape.read(from, n, sound)) return false
-        re.fill(0f)
-        im.fill(0f)
-        for (i in 0 until n) re[i] = sound[i] * window[i]
-        fft.forward(re, im)
-        for (k in into.indices) into[k] = sqrt(re[k] * re[k] + im[k] * im[k])
+        fft.paddedPrefix(sound, window, re, im, bins)
+        for (k in 0 until bins) into[k] = sqrt(re[k] * re[k] + im[k] * im[k])
         return true
     }
 
-    private fun peaks(top: Double): List<Peak> {
+    private fun peaks(tape: Tape, frame: Long, top: Double): List<Peak>? {
         val lo = ((if (low) 34 else 62) / hzPerBin).toInt()
         val hi = min(size / 2 - 4, (top / hzPerBin).toInt())
+        // Peak interpolation reads through hi + 1; prior energy searches through hi + 3.
+        if (!spectrum(tape, frame + (SKIP * rate).toLong(), after, hi + 2) ||
+            !spectrum(tape, frame - n - rate / 300, before, hi + 4)) return null
         var loudest = 0f
         for (k in lo..hi) loudest = max(loudest, after[k])
         after.copyInto(sorted, 0, lo, hi)

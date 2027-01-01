@@ -224,6 +224,25 @@ val timeTest = suite("time") {
         check(p.count == 100)
         check(p.summary().endsWith("cpuThroughSwap=50/95/99 swap=100/190/198 lateSubmit=5"))
     }
+    case("frame profiler counts gaps between consecutive reporting windows") {
+        fun submit(p: FrameProfile, ms: Long, expected: Long) {
+            val at = BOOT + ms * 1_000_000
+            p.begin(); p.drawing(); p.end()
+            p.submitted(1000, at, BOOT + expected * 1_000_000, at + 5_000_000, at, at + 1000)
+        }
+        val first = FrameProfile(300, 100f)
+        repeat(300) { submit(first, it * 10L, it * 10L + 10L) }
+        val old = first.summary()
+        val next = first.nextWindow()
+        submit(next, 3020, 3040)
+        check("callbackGap=30000/30000/30000 expectedGap=40000/40000/40000" in next.summary()) { next.summary() }
+        repeat(299) { submit(next, 3030 + it * 10L, 3050 + it * 10L) }
+        check("longCallbacks=1 longExpected=1" in next.summary())
+        same(old, first.summary())
+        val reset = FrameProfile(300, 120f)
+        submit(reset, 9000, 9010)
+        check("callbackGap=n/a expectedGap=n/a" in reset.summary())
+    }
     case("frame profiler distinguishes callback gaps, predicted gaps and deadline crossings") {
         val p = fingersonfire.game.FrameProfile(4, 100f)
         fun record(ms: Long, expected: Long, budget: Long) {

@@ -10,6 +10,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import fingersonfire.chart.FormatException
+import fingersonfire.gfx.Mat4
 import fingersonfire.chart.Json
 import fingersonfire.chart.Zip
 import fingersonfire.chart.flag
@@ -298,8 +299,11 @@ class Pose(private val model: Gltf) {
     // Recursion reads the parent's world matrix, never this scratch space.
     private val local = FloatArray(16)
 
+    // Keep the per-node result primitive even when the runtime cannot inline the callback.
+    fun interface Swell { operator fun invoke(node: Node): Float }
+
     /** [clip] at [seconds], going round; [swell] is how much larger each node is drawn for the music. */
-    fun set(clip: Clip?, seconds: Float, swell: (Node) -> Float = { 1f }) {
+    fun set(clip: Clip?, seconds: Float, swell: Swell = Swell { 1f }) {
         for (k in model.nodes.indices) { model.nodes[k].move.copyInto(move[k]); model.nodes[k].turn.copyInto(turn[k]); model.nodes[k].scale.copyInto(scale[k]); moved[k] = false }
         if (clip != null && clip.seconds > 0) for (c in clip.channels) {
             sample(c, seconds.mod(clip.seconds))
@@ -309,7 +313,7 @@ class Pose(private val model: Gltf) {
         for (r in model.roots) place(r, null, swell, 0)
     }
 
-    private fun place(k: Int, parent: FloatArray?, swell: (Node) -> Float, depth: Int) {
+    private fun place(k: Int, parent: FloatArray?, swell: Swell, depth: Int) {
         if (depth > 200) return
         val n = model.nodes[k]
         val s = swell(n)
@@ -319,11 +323,7 @@ class Pose(private val model: Gltf) {
             n.matrix.copyInto(m)
             for (i in 0..11) m[i] *= s
         } else composeInto(m, move[k], turn[k], scale[k], s)
-        if (parent != null) for (i in 0..15) {
-            var x = 0f
-            for (j in 0..3) x += parent[j * 4 + i % 4] * m[i / 4 * 4 + j]
-            w[i] = x
-        }
+        if (parent != null) Mat4.timesInto(parent, m, w)
         for (c in n.children) place(c, w, swell, depth + 1)
     }
 

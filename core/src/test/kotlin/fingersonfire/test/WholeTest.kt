@@ -15,13 +15,19 @@ import fingersonfire.ui.*
 
 /** Draws nothing, but keeps count of what is made, and complains about what is used after it was given back or made in mid-frame. */
 open class Blind : Gfx {
-    val alive = HashSet<Int>(); private var ids = 0; var frames = 0; var draws = 0
-    private fun new() = (++ids).also { alive += it }
-    private fun there(id: Int) = check(id == 0 || id in alive) { "$id was given back, or never made" }
+    // Dense, monotonically assigned handles. Don't box an Int on every simulated GL call.
+    private val alive = java.util.BitSet()
+    val liveCount get() = alive.cardinality()
+    private var ids = 0; var frames = 0; var draws = 0
+    private fun new() = (++ids).also { alive.set(it) }
+    private fun there(id: Int) = check(id == 0 || (id > 0 && alive[id])) { "$id was given back, or never made" }
     override fun shader(vertex: String, fragment: String) = new()
     override fun mesh(layout: IntArray, vertices: FloatArray, indices: IntArray) = new()
     override fun texture(width: Int, height: Int, pixels: ByteArray, single: Boolean): Int { check(pixels.size == width * height * if (single) 1 else 4); return new() }
-    override fun free(id: Int) { check(alive.remove(id)) { "$id given back twice" } }
+    override fun free(id: Int) {
+        check(id > 0 && alive[id]) { "$id given back twice" }
+        alive.clear(id)
+    }
     override fun floats(id: Int, width: Int, height: Int, data: FloatArray) = if (id == 0) new() else id.also { there(it) }
     override fun target(width: Int, height: Int, depth: Boolean) = new()
     override fun begin(target: Int, width: Int, height: Int, clear: FloatArray?) { there(target); if (target == 0) frames++ }
@@ -124,7 +130,7 @@ fun soakTool(a: List<String>) {
     fun ms(l: ArrayList<Long>, q: Double) = l.sorted().let { if (it.isEmpty()) 0.0 else it[((it.size - 1) * q).toInt()] / 1e6 }
     val end = a[0].toDouble() * 60 * 48_000; var next = 0L; val b = w.g as Blind; var done = 0; var visits = 0; println("minute  heap MB  things alive  frame ms 50/99/100 %%  sound ms per 8.3 ms, 50/99/100 %%  learned/visits".format())
     while (w.frame < end) {
-        if (w.frame >= next) { println("%5.0f   %6.1f   %5d          %.2f / %.2f / %.2f            %.3f / %.3f / %.3f            %d/%d".format(w.frame / 48_000 / 60.0, heap(), b.alive.size, ms(w.frameNs, .5), ms(w.frameNs, .99), ms(w.frameNs, 1.0), ms(w.soundNs, .5), ms(w.soundNs, .99), ms(w.soundNs, 1.0), done, visits)); w.frameNs.clear(); w.soundNs.clear(); next += 48_000L * 60 * 10 }
+        if (w.frame >= next) { println("%5.0f   %6.1f   %5d          %.2f / %.2f / %.2f            %.3f / %.3f / %.3f            %d/%d".format(w.frame / 48_000 / 60.0, heap(), b.liveCount, ms(w.frameNs, .5), ms(w.frameNs, .99), ms(w.frameNs, 1.0), ms(w.soundNs, .5), ms(w.soundNs, .99), ms(w.soundNs, 1.0), done, visits)); w.frameNs.clear(); w.soundNs.clear(); next += 48_000L * 60 * 10 }
         visits++; if (r.nextInt(6) == 0) w.today++
         w.press(if (r.nextBoolean()) "song night-drive" else "song song"); w.run(0.2)
         when (r.nextInt(5)) { 4 -> { w.press("arcade"); w.run(0.3); w.press("level " + listOf("Easy", "Medium", "Hard", "Expert")[r.nextInt(4)]); w.run(0.2); w.press("start"); w.run(150.0) { w.has("result") || w.has("continue") }; if (w.has("continue")) w.press("go on"); w.run(150.0) { w.has("result") }; w.run(2.0); if (w.has("save")) w.press("save"); w.press("leave"); w.run(0.1); w.press("back") }; 0 -> { w.press("play"); w.run(140.0) { w.has("result") }; w.press("leave") }; 1 -> { w.press("explore"); w.run(8.0); w.press("pause"); repeat(6) { w.press("next note"); w.run(0.4) }; w.press("neck"); w.press("pause"); w.run(20.0); w.press("leave") }
@@ -154,15 +160,28 @@ private class BenchGraphics : Blind() {
 }
 
 /** Pair wall and CPU on the same frame. The residual cannot identify why the thread stopped. */
-class HostFrameProbe(private val bean: java.lang.management.ThreadMXBean, n: Int) {
+class HostFrameProbe(private val bean: java.lang.management.ThreadMXBean, n: Int,
+                     private val allocations: com.sun.management.ThreadMXBean?) {
     private val cpu = LongArray(n)
     private val wall = LongArray(n)
     private var start = 0L
     private var count = 0
-    fun begin() { start = bean.currentThreadCpuTime }
+    private var before = 0L
+    private var frameBytes = 0L
+    fun begin() {
+        before = allocations?.currentThreadAllocatedBytes ?: 0L
+        start = bean.currentThreadCpuTime
+    }
     fun end(t: Long) {
         wall[count] = System.nanoTime() - t
         cpu[count++] = bean.currentThreadCpuTime - start
+        if (allocations != null) frameBytes += allocations.currentThreadAllocatedBytes - before
+    }
+    fun allocationReport(total: Long): String {
+        if (allocations == null) return "host allocation unavailable"
+        check(count == wall.size && frameBytes in 0..total)
+        // Includes the synthetic renderer. Outside also includes audio and simulated input.
+        return "host bytes/frame Game.frame(incl test renderer)=${frameBytes / count} outside=${(total - frameBytes) / count}"
     }
     fun report(): String {
         check(count == wall.size)
@@ -180,7 +199,11 @@ class HostFrameProbe(private val bean: java.lang.management.ThreadMXBean, n: Int
 /** Fixed synthetic chart, simulated input, no driver or display. */
 fun playBench() {
     val gfx = BenchGraphics()
-    val w = World(gfx)
+    val store = MapStore()
+    val noParticles = java.lang.Boolean.getBoolean("fof.noParticles")
+    if (noParticles)
+        store.write("settings", SettingsText.write(Settings(effects = 0f)))
+    val w = World(gfx, store)
     w.guitarist = SimPlayer(3, spreadMs = 14.0)
     w.run(0.5)
     w.press("song song")
@@ -194,15 +217,28 @@ fun playBench() {
     val profile = FrameProfile(1200)
     val clock = java.lang.management.ManagementFactory.getThreadMXBean()
     if (clock.isCurrentThreadCpuTimeSupported && clock.isThreadCpuTimeEnabled)
-        w.frameProbe = HostFrameProbe(clock, profile.capacity)
+        w.frameProbe = HostFrameProbe(clock, profile.capacity, bean)
     w.game.profile = profile
     val startBytes = bean?.currentThreadAllocatedBytes ?: 0L
-    w.run(20.0)
+    // Sample every rendered map outside the timed Game.frame call.
+    var flashHash = 0L
+    val verifyFlash = java.lang.Boolean.getBoolean("fof.flashBench")
+    if (verifyFlash) repeat(profile.capacity) {
+        w.step(); w.step()
+        val play = checkNotNull(w.game.play)
+        for (k in 0 until fingersonfire.fx.FlashMap.W * fingersonfire.fx.FlashMap.H)
+            flashHash = flashHash * 1000003L + play.guess(k).toRawBits()
+    } else w.run(20.0)
     val bytes = (bean?.currentThreadAllocatedBytes ?: 0L) - startBytes
     w.game.profile = null
+    if (verifyFlash) {
+        println("flash map hash=$flashHash")
+        same(if (noParticles) 8945554947131692268L else -3691455392941808735L, flashHash)
+    }
     check(profile.count == 1200 && w.game.playing && gfx.draws > before)
     println("synthetic host 1600x900 draws=${gfx.draws - before} ${profile.summary()}")
     println(w.frameProbe?.report() ?: "host thread CPU unavailable")
+    w.frameProbe?.let { println(it.allocationReport(bytes)) }
     println("uniforms=${gfx.uniforms} arrays=${gfx.arrays} signature=${gfx.signature} hostBytes/frame=${if (bean == null) "n/a" else bytes / profile.count}")
 }
 
@@ -384,6 +420,24 @@ val neckTest = suite("neck") {
 }
 
 val gameTest = suite("game") {
+    case("synthetic graphics tracks high handles and rejects stale resources") {
+        val g = Blind()
+        val ids = IntArray(300) { g.shader("", "") }
+        same(ids.size, g.liveCount)
+        g.use(0)
+        for (id in ids) g.use(id)
+        for (id in ids) if (id % 2 == 0) g.free(id)
+        same(150, g.liveCount)
+        for (id in ids) if (id % 2 == 0) {
+            fails<IllegalStateException> { g.use(id) }
+            fails<IllegalStateException> { g.free(id) }
+        } else g.use(id)
+        fails<IllegalStateException> { g.use(-1) }
+        fails<IllegalStateException> { g.use(ids.last() + 1) }
+        fails<IllegalStateException> { g.free(0) }
+        for (id in ids) if (id % 2 != 0) g.free(id)
+        same(0, g.liveCount)
+    }
     case("menu refusal sounds once per failed open, not on refresh, cancellation or lost focus") {
         val w = World()
         var samples = 0
@@ -620,9 +674,9 @@ val gameTest = suite("game") {
         source.items = listOf(Item("cube", 1, "Cube", "me", null)); source.gear["cube"] = Demo.cube(); guitarist = SimPlayer(8); val r = java.util.Random(77); val at = HashMap<String, Int>(); val b = g as Blind; var settled = 0
         repeat(6000) { k ->
             when (r.nextInt(10)) { 0 -> game.key(Go.entries[r.nextInt(6)]); 1 -> game.quick(Game.Quick.entries[r.nextInt(7)]); 2 -> { val x = r.nextFloat() * 1600; val y = r.nextFloat() * 900; game.press(x, y); run(0.02); game.point(x + r.nextFloat() * 200 - 100, y + r.nextFloat() * 200 - 100); run(0.02); game.release(x, y) }; 3 -> game.scroll(r.nextFloat() * 4 - 2); else -> game.seen.filter { it.usable && it.id != "forget" }.let { if (it.isNotEmpty()) { val s = it[r.nextInt(it.size)]; at.merge(s.id.substringBefore(' '), 1, Int::plus); if (r.nextBoolean()) game.use(s.id) else press(s.id) } } }
-            run(if (r.nextInt(12) == 0) 2.0 else 0.03); if (k == 2000) settled = b.alive.size
+            run(if (r.nextInt(12) == 0) 2.0 else 0.03); if (k == 2000) settled = b.liveCount
         }
-        println("        ${at.size} kinds of control used, ${b.frames} frames, ${b.alive.size} things alive against $settled earlier"); same(true, b.alive.size < settled + 250, "leaks: ${b.alive.size} against $settled"); same(true, at.size > 40, at.keys.toString())
+        println("        ${at.size} kinds of control used, ${b.frames} frames, ${b.liveCount} things alive against $settled earlier"); same(true, b.liveCount < settled + 250, "leaks: ${b.liveCount} against $settled"); same(true, at.size > 40, at.keys.toString())
     }
 }
 

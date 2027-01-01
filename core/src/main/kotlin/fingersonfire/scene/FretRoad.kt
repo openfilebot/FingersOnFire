@@ -59,7 +59,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
         }
         return hands
     }
-    private fun hand(t: Double): Hand { val h = hands(); val k = h.binarySearchBy(t + 0.02) { it.start }.let { if (it < 0) -it - 2 else it }; return h[k.coerceIn(0, h.size - 1)] }
+    private fun hand(t: Double): Hand { val h = hands(); val k = h.searchTime(t + 0.02) { it.start }.let { if (it < 0) -it - 2 else it }; return h[k.coerceIn(0, h.size - 1)] }
 
     // ---- where things are
     private fun row(s: Int) = FOOT + STEP * if (lowBelow) s else 5 - s
@@ -155,11 +155,11 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             if (z > far) break
             under.light(0f, 0.014f, z, 5, look.b, if (b.bar >= 0) 0.40f else 0.12f, half * 0.95f, if (b.bar >= 0) 0.05f else 0.03f)
             // Not where a chord stands: it carries its own.
-            if (b.bar >= 0 && z > line + 2f && this.part.strikes.binarySearchBy(b.time - 0.08) { it.time }.let { val k = if (it < 0) -it - 1 else it; this.part.strikes.getOrNull(k)?.let { s -> s.time < b.time + 0.08 && s.notes.size > 1 } != true }) { val h = hand(b.time); for (f in h.fret until h.fret + h.width) sign(numberLabel(f), fret(f), 0.05f, z - 0.42f, 0.42f, 0.75f, 0.80f, 1f, 0.42f, 0.35f) }
+            if (b.bar >= 0 && z > line + 2f && this.part.strikes.searchTime(b.time - 0.08) { it.time }.let { val k = if (it < 0) -it - 1 else it; this.part.strikes.getOrNull(k)?.let { s -> s.time < b.time + 0.08 && s.notes.size > 1 } != true }) { val h = hand(b.time); for (f in h.fret until h.fret + h.width) sign(numberLabel(f), fret(f), 0.05f, z - 0.42f, 0.42f, 0.75f, 0.80f, 1f, 0.42f, 0.35f) }
         }
 
-        val first = this.part.strikes.binarySearchBy(now - 1.2) { it.time }.let { if (it < 0) -it - 1 else it }
-        var last = this.part.strikes.binarySearchBy(now + seconds) { it.time }.let { if (it < 0) -it - 2 else it }
+        val first = this.part.strikes.searchTime(now - 1.2) { it.time }.let { if (it < 0) -it - 1 else it }
+        var last = this.part.strikes.searchTime(now + seconds) { it.time }.let { if (it < 0) -it - 2 else it }
         while (last >= max(0, first - 3)) { strike(last, this.part.strikes[last], now, show); last-- }
         under_ = here
         board(now, here, show)
@@ -210,7 +210,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
                 sign(numberLabel(f), fret(f), 0.17f, z - 0.05f, 0.42f, 1f, 0.80f, 0.30f, a * ((z - line - 1.5f) / 3f).coerceIn(0f, 1f), UPRIGHT)
             }
         }
-        if (grade == null && !again) landed(k, s, z, show)
+        if (grade == null && !again) landed(k, s, z, show, 0.55f)
         for (i in notes.indices) {
             val n = notes[i]
             val c = look.strings[n.string]
@@ -265,16 +265,10 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
 
     private fun shadow(x: Float, z: Float, c: FloatArray, w: Float, a: Float) = under.light(x, 0.02f, z, 0, c, 0.30f * a * ((z - line) / 4f).coerceIn(0f, 1f), w, 0.6f)
 
-    /** Where the last passes struck each note: a dot nearer than it is early, further late. Rushing shows as a drift. */
-    private fun landed(k: Int, s: Strike, z: Float, show: Show) {
-        val marks = show.landed.getOrNull(k) ?: return
-        for (n in s.notes) marks.takeLast(5).forEachIndexed { i, ms -> under.light(px(n) + 0.55f + 0.11f * i, 0.04f, z - (ms / 1000 * pace / show.speed.toFloat()), 0, if (abs(ms) < 45) GREEN else AMBER, 1.6f, 0.10f, 0.10f) }
-    }
-
     /** The fretboard: wood, wires and strings, the hand's place on it, and what to press next with which finger. */
     private fun board(now: Double, here: Hand, show: Show) {
         for (s in 0 until 6) { val c = look.strings[s]; if (wires.next()) wires.put(row(s), 0.034f - s * 0.0042f, shake[s] * 0.040f, 0f).put(c[0], c[1], c[2], 0.10f + shake[s] * 0.16f) }
-        val next = this.part.strikes.binarySearchBy(now - 0.12) { it.time }.let { if (it < 0) -it - 1 else it }
+        val next = this.part.strikes.searchTime(now - 0.12) { it.time }.let { if (it < 0) -it - 1 else it }
         for (f in 0 until WIRES.size) {
             val x = wire(f)
             if (abs(x) > 9.5f) continue
@@ -284,7 +278,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             val mine = f in here.fret until here.fret + here.width
             figures.sign(numberLabel(f), fret(f), -0.36f, line, 0.42f, if (mine) 1f else 0.55f, if (mine) 0.70f else 0.60f, if (mine) 0.14f else 0.75f, if (mine) 0.55f else 0.26f, UPRIGHT)
             if (f % 12 in DOTS) front.light(fret(f), HIGH / 2 - 0.10f, line, 0, WHITE, if (mine) 0.30f else 0.14f, 0.13f, 0.13f, 0f, 0f, 2f)
-            if (f % 12 == 0) for (y in floatArrayOf(0.30f, 0.70f)) front.light(fret(f), HIGH * y - 0.10f, line, 0, WHITE, if (mine) 0.30f else 0.14f, 0.13f, 0.13f, 0f, 0f, 2f)
+            if (f % 12 == 0) for (y in DOUBLE_DOTS) front.light(fret(f), HIGH * y - 0.10f, line, 0, WHITE, if (mine) 0.30f else 0.14f, 0.13f, 0.13f, 0f, 0f, 2f)
         }
         window.frame(wire(here.fret - 1), wire(here.fret + here.width - 1), line, HIGH, look.c, 0.60f, 0.040f, 0f, 0.02f)
 
@@ -301,7 +295,8 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             if (seen == 0f || shown > 1 && s.repeat) continue
             under_ = hand(s.time)
             val filled = (1 - wait / 1.0f).coerceIn(0f, 1f)
-            for (n in s.notes) {
+            for (i in s.notes.indices) {
+                val n = s.notes[i]
                 val c = look.strings[n.string]
                 val y = row(n.string)
                 if (n.fret == 0) { front.level(wire(under_.fret - 1), wire(under_.fret + under_.width - 1), y, line, c, 0.9f * seen, 0.10f); continue }
@@ -392,10 +387,6 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
     private fun mix(a: FloatArray, b: FloatArray, t: Float) = FloatArray(3) { a[it] + (b[it] - a[it]) * t }
 
     private companion object {
-        // Hand ranges can extend beyond the largest playable note. Never clamp a label.
-        val NUMBER_LABELS = Array(Feedpak.MAX_FRET + 1) { it.toString() }
-        fun numberLabel(value: Int) = NUMBER_LABELS.getOrNull(value) ?: value.toString()
-
         const val STEP = 0.46f
         const val FOOT = 0.42f
         const val HIGH = FOOT * 2 + STEP * 5
@@ -406,6 +397,7 @@ class FretRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
         const val LEAD = 6
         const val UPRIGHT = 1.45f
         val DOTS = setOf(3, 5, 7, 9)
+        val DOUBLE_DOTS = floatArrayOf(0.30f, 0.70f)
         val SILVER = floatArrayOf(.72f, .66f, .58f)
         val GREY = floatArrayOf(.35f, .33f, .38f)
         /** Where the wires are, from the nut on: a little closer together each time, as on a guitar, but not as much. */

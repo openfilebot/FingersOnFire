@@ -12,15 +12,16 @@ class StrokeFont {
     /** Corners of a letter's cell in the picture, and how far to move on after it (in heights). */
     class Glyph(val u0: Float, val v0: Float, val u1: Float, val v1: Float, val advance: Float)
 
-    private val glyphs = HashMap<Char, Glyph>()
+    private val glyphs = arrayOfNulls<Glyph>(128)
     val pixels = ByteArray(SIZE * SIZE)
 
-    operator fun get(c: Char): Glyph = glyphs[c] ?: glyphs[c.uppercaseChar()] ?: glyphs['?']!!
-    fun has(s: String) = s.all { it in glyphs || it.uppercaseChar() in glyphs }
+    private fun lookup(c: Char) = glyphs.getOrNull(c.code) ?: glyphs.getOrNull(c.uppercaseChar().code)
+    operator fun get(c: Char): Glyph = lookup(c) ?: glyphs['?'.code]!!
+    fun has(s: String) = s.all { lookup(it) != null }
     fun width(s: String, height: Float, spacing: Float = 0f) = s.sumOf { (this[it].advance + spacing).toDouble() }.toFloat() * height
 
     init {
-        glyphs[' '] = Glyph(0f, 0f, 0f, 0f, 0.4f)
+        glyphs[' '.code] = Glyph(0f, 0f, 0f, 0f, 0.4f)
         STROKES.lineSequence().filter { it.length > 2 }.forEachIndexed { k, line ->
             val cx = k % COLUMNS * CELL; val cy = k / COLUMNS * CELL
             val strokes = line.drop(2).trim().split(' ').filter { it.isNotEmpty() }.map { s -> s.map { "0123456789abcdefghijklmno".indexOf(it) } }
@@ -32,9 +33,9 @@ class StrokeFont {
                 for (s in strokes) for (i in 0 until max(1, s.size - 1)) d = min(d, distance(px, py, s[i], s[min(i + 1, s.size - 1)]))
                 pixels[(cy + y) * SIZE + cx + x] = ((0.5f - (d - WEIGHT) * 3f) * 255).toInt().coerceIn(0, 255).toByte()
             }
-            glyphs[line[0]] = Glyph(cx / S, cy / S, (cx + CELL) / S, (cy + CELL) / S, right * STEP + 0.3f)
+            glyphs[line[0].code] = Glyph(cx / S, cy / S, (cx + CELL) / S, (cy + CELL) / S, right * STEP + 0.3f)
         }
-        star(glyphs.size - 1)
+        star(glyphs.count { it != null } - 1)
     }
 
     /** A filled star, under the name *. */
@@ -54,7 +55,7 @@ class StrokeFont {
             }
             pixels[(cy + y) * SIZE + cx + x] = ((0.5f + (if (inside) d else -d) * 3f) * 255).toInt().coerceIn(0, 255).toByte()
         }
-        glyphs['*'] = Glyph(cx / S, cy / S, (cx + CELL) / S, (cy + CELL) / S, 1.12f)
+        glyphs['*'.code] = Glyph(cx / S, cy / S, (cx + CELL) / S, (cy + CELL) / S, 1.12f)
     }
 
     private fun distance(x: Float, y: Float, a: Int, b: Int): Float {

@@ -59,6 +59,7 @@ class Ui(private val g: Gfx, private val writer: Writer) {
     private class Line(val texture: Int, val width: Int, val height: Int) { var used = 0L }
     private val lines = HashMap<String, Line>()
     private var frame = 0L
+    private var pixels: FloatArray? = null
 
     var width = 0f
         private set
@@ -110,6 +111,7 @@ class Ui(private val g: Gfx, private val writer: Writer) {
     val back get() = Go.BACK in keys
 
     fun begin(width: Int, height: Int, textSize: Float = 1f) {
+        if (this.width != width.toFloat() || this.height != height.toFloat()) pixels = null
         this.width = width.toFloat()
         this.height = height.toFloat()
         unit = min(height / 900f, width / 1100f).coerceAtLeast(0.6f) * textSize
@@ -127,7 +129,7 @@ class Ui(private val g: Gfx, private val writer: Writer) {
 
     fun end() {
         move()
-        val m = Mat4.pixels(width, height)
+        val m = pixels ?: Mat4.pixels(width, height).also { pixels = it }
         g.state(Blend.ALPHA)
         for (d in order) when (d) {
             is Panels -> { g.use(panels); g.matrix("uVP", m); part(panelBatch, d.from, d.to) }

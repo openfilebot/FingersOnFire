@@ -77,10 +77,12 @@ object Mat4 {
 
     internal fun timesInto(a: FloatArray, b: FloatArray, out: FloatArray): FloatArray {
         require(out !== a && out !== b)
-        for (i in 0..15) {
-            var s = 0f
-            for (k in 0..3) s += a[k * 4 + i % 4] * b[i / 4 * 4 + k]
-            out[i] = s
+        for (column in 0..3) {
+            val i = column * 4
+            val x = b[i]; val y = b[i + 1]; val z = b[i + 2]; val w = b[i + 3]
+            // Keep the original accumulation order, including +0 for signed zero.
+            for (r in 0..3) out[i + r] =
+                0f + a[r] * x + a[r + 4] * y + a[r + 8] * z + a[r + 12] * w
         }
         return out
     }

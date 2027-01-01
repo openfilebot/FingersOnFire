@@ -89,12 +89,76 @@ fun fftBench() {
         else { partial[i] = measure(true); full[i] = measure(false) }
     }
     println("host CPU ns/transform full=${full.toList()} prefix=${partial.toList()} hash=$expected")
+    val note = Fft(16384)
+    val sound = FloatArray(4080) { random.nextFloat() - 0.5f }
+    val taper = FloatArray(sound.size) { random.nextFloat() }
+    val x = FloatArray(note.size); val y = FloatArray(note.size)
+    fun batch(prefix: Boolean): Long {
+        var sum = 0L
+        val begin = clock.currentThreadCpuTime
+        repeat(128) { i ->
+            if (prefix) note.paddedPrefix(sound, taper, x, y, 516)
+            else fullNote(note, sound, taper, x, y)
+            sum = sum * 31 + x[i].toRawBits() + y[i].toRawBits()
+        }
+        val ns = (clock.currentThreadCpuTime - begin) / 128
+        check(sum == expected)
+        return ns
+    }
+    fullNote(note, sound, taper, x, y)
+    expected = (0 until 128).fold(0L) { sum, i -> sum * 31 + x[i].toRawBits() + y[i].toRawBits() }
+    repeat(4) { batch(false); batch(true) }
+    repeat(10) { i ->
+        if (i % 2 == 0) { full[i] = batch(false); partial[i] = batch(true) }
+        else { partial[i] = batch(true); full[i] = batch(false) }
+    }
+    println("host note ns/transform full=${full.toList()} padded=${partial.toList()} hash=$expected")
+}
+
+private fun fullNote(fft: Fft, sound: FloatArray, window: FloatArray, re: FloatArray, im: FloatArray) {
+    re.fill(0f); im.fill(0f)
+    for (i in sound.indices) re[i] = sound[i] * window[i]
+    fft.forward(re, im)
 }
 
 val stretchTest = suite("stretch") {
+    case("FFT four-point real stage preserves cancellation and signed zeros") {
+        val fft = Fft(4)
+        val values = floatArrayOf(0f, -0f, 1f, -1f)
+        val window = FloatArray(4) { 1f }
+        val re = FloatArray(4); val im = FloatArray(4)
+        repeat(256) { pattern ->
+            val input = FloatArray(4) { values[(pattern ushr (2 * it)) and 3] }
+            val x = input.copyOf(); val y = FloatArray(4)
+            fft.forward(x, y)
+            fft.windowPrefix(input, 0, window, re, im, 4)
+            for (i in 0..3) {
+                same(x[i].toRawBits(), re[i].toRawBits())
+                same(y[i].toRawBits(), im[i].toRawBits())
+            }
+        }
+    }
+    case("FFT padded note bins match full transform across changing cutoffs") {
+        val fft = Fft(16384)
+        val random = Random(821)
+        val x = FloatArray(fft.size); val y = FloatArray(fft.size)
+        val re = FloatArray(fft.size) { Float.NaN }; val im = re.copyOf()
+        for (rate in listOf(22050, 44100, 48000, 96000)) for (seconds in listOf(0.085, 0.130)) {
+            val sound = FloatArray((seconds * rate).roundToInt()) { random.nextFloat() - 0.5f }
+            val window = FloatArray(sound.size) { random.nextFloat() }
+            for (bins in listOf(8192, 516, 1, 1026, 8190)) {
+                if (bins == 8190) sound.fill(-0f)
+                fullNote(fft, sound, window, x, y)
+                fft.paddedPrefix(sound, window, re, im, bins)
+                for (i in 0 until bins) {
+                    check(x[i].toRawBits() == re[i].toRawBits() && y[i].toRawBits() == im[i].toRawBits())
+                }
+            }
+        }
+    }
     case("FFT prefix matches full transform bit for bit across detector rates") {
         val random = Random(457)
-        for (n in listOf(2, 8, 64, 1024, 16384)) {
+        for (n in listOf(2, 4, 8, 64, 1024, 16384)) {
             val fft = Fft(n)
             val widths = listOf(1, n / 2, n / 2 + 1, n) +
                 listOf(22050, 44100, 48000, 96000).map { min(n / 2, 6000 * n / it + 2) }

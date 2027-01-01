@@ -29,19 +29,42 @@ class Fft(val size: Int) {
             energy += v * v
             re[swap[i]] = v * window[i]
         }
+        realStages(re, im, bins)
+        return energy
+    }
+
+    /** Real note-analysis window, zero-padded to size and scattered in bit-reversed order. */
+    internal fun paddedPrefix(samples: FloatArray, window: FloatArray, re: FloatArray, im: FloatArray, bins: Int) {
+        require(bins in 1..size && samples.size == window.size && samples.size <= size)
+        re.fill(0f)
+        for (i in samples.indices) re[swap[i]] = samples[i] * window[i]
+        realStages(re, im, bins)
+    }
+
+    private fun realStages(re: FloatArray, im: FloatArray, bins: Int) {
         im.fill(0f)
-        // The first butterfly has real inputs and twiddle (1, -0).
-        // Adding +0 preserves the full transform's treatment of a negative zero.
+        // Fuse the first two real-input stages. Keep the rounded quarter-turn
+        // cosine and the additions of zero to match the complex path bit for bit.
+        if (size == 2) {
+            val a = re[0]; val b = re[1] + 0f
+            re[0] = a + b; re[1] = a - b
+            return
+        }
+        val quarter = cos[size / 4]
         var i = 0
         while (i < size) {
-            val a = re[i]
-            val b = re[i + 1] + 0f
-            re[i] = a + b
-            re[i + 1] = a - b
-            i += 2
+            val a = re[i]; val b = re[i + 1] + 0f
+            val c = re[i + 2]; val d = re[i + 3] + 0f
+            val even = a + b; val odd = a - b
+            val sum = c + d + 0f; val delta = c - d
+            val x = delta * quarter + 0f
+            val y = -delta + 0f
+            re[i] = even + sum; re[i + 2] = even - sum
+            re[i + 1] = odd + x; re[i + 3] = odd - x
+            im[i + 1] = y; im[i + 3] = 0f - y
+            i += 4
         }
-        stages(re, im, -1f, bins, 2)
-        return energy
+        stages(re, im, -1f, bins, 4)
     }
 
     /** The inverse, scaled so that forward then inverse gives the input back. */

@@ -16,6 +16,62 @@ private fun large(v: Array<FloatArray>, rate: Int): List<Double> {
 }
 
 val effectTest = suite("effects") {
+    case("particle stream across layers, seeds and effect densities") {
+        val recipes = BuiltIn.all.toSortedMap().values.toTypedArray()
+        var hash = 0L
+        var count = 0
+        fun mix(v: Float) { hash = hash * 1000003L + v.toRawBits() }
+        val sink = Lights { x, y, z, shape, colour, light, w, l, turn, detail, stand ->
+            count++
+            mix(x); mix(y); mix(z); mix(shape.toFloat())
+            for (v in colour) mix(v)
+            mix(light); mix(w); mix(l); mix(turn); mix(detail); mix(stand)
+        }
+        fun pass(i: Int) {
+            for (r in recipes) r.draw(sink, 1f, -2f, (i % 31) * r.seconds / 30f, i - 80, PAINT,
+                amount = 0.5f + (i % 3) * 0.5f, reach = 1.2f, y = 0.3f)
+        }
+        repeat(240) { pass(it) }
+        hash = 0; count = 0
+        val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+        val bean = (clock as? com.sun.management.ThreadMXBean)
+            ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
+        val cpu = clock.isCurrentThreadCpuTimeSupported && clock.isThreadCpuTimeEnabled
+        val start = if (cpu) clock.currentThreadCpuTime else 0L
+        val before = bean?.currentThreadAllocatedBytes ?: 0L
+        repeat(620) { pass(it) }
+        val bytes = bean?.let { (it.currentThreadAllocatedBytes - before) / 620 }
+        val ns = if (cpu) (clock.currentThreadCpuTime - start) / 620 else null
+        println("        particles=$count hash=$hash bytes/pass=$bytes cpuNs/pass=$ns")
+        same(547127, count)
+    }
+    case("particle-sized flash ovals straddle cell and row boundaries") {
+        val map = FlashMap()
+        val rng = Random(409)
+        // About 320 lights/frame, mostly covering one or two rows as in playbench.
+        val lights = Array(4096) {
+            floatArrayOf(rng.nextFloat(), rng.nextFloat(), rng.nextFloat() / FlashMap.W,
+                rng.nextFloat() * 0.45f / FlashMap.H, rng.nextFloat() * 0.4f)
+        }
+        var hash = 0L
+        fun frame(i: Int) {
+            map.clear()
+            for (j in 0 until 320) {
+                val s = lights[(i * 137 + j) and 4095]
+                map.add(s[0], s[1], s[2], s[3], s[4], j % 19 == 0)
+            }
+            hash = hash * 1000003L + map.allow(i / 60.0).toRawBits()
+            for (k in 0 until FlashMap.W * FlashMap.H) hash = hash * 1000003L + map.guess(k).toRawBits()
+        }
+        repeat(2000) { frame(it) }
+        val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+        val cpu = clock.isCurrentThreadCpuTimeSupported && clock.isThreadCpuTimeEnabled
+        val start = if (cpu) clock.currentThreadCpuTime else 0L
+        repeat(6000) { frame(it + 2000) }
+        val ns = if (cpu) (clock.currentThreadCpuTime - start) / 6000 else null
+        println("        particle ovals hash=$hash cpuNs/frame=$ns")
+        same(8072532321689308928L, hash)
+    }
     case("flash map stress preserves per-cell brightness and limiter gain") {
         val map = FlashMap()
         map.ceilings { x, y -> 0.2f + x * y * 0.4f }

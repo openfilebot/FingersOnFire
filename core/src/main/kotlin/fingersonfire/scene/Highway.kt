@@ -6,16 +6,37 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import fingersonfire.chart.Beat
+import fingersonfire.chart.Feedpak
 import fingersonfire.chart.Lanes
 import fingersonfire.chart.Note
 import fingersonfire.chart.Part
+import fingersonfire.chart.Section
 import fingersonfire.chart.Strike
 import fingersonfire.chart.Tech
+import fingersonfire.chart.Timeline
+import fingersonfire.chart.ToneChange
 import fingersonfire.fx.*
 import fingersonfire.game.FrameProfile
 import fingersonfire.gfx.*
 import fingersonfire.model.*
 import fingersonfire.rules.Grade
+
+/** Like binarySearchBy, including its midpoint choice on ties, without boxing each timestamp. */
+internal inline fun <T> List<T>.searchTime(time: Double, at: (T) -> Double): Int {
+    var low = 0
+    var high = size - 1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        val order = at(this[mid]).compareTo(time)
+        when {
+            order < 0 -> low = mid + 1
+            order > 0 -> high = mid - 1
+            else -> return mid
+        }
+    }
+    return -low - 1
+}
 
 /** What the highway shows beside the chart: how strikes went, and how the player is doing. */
 class Show(strikes: Int) {
@@ -305,10 +326,24 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         b.draw(g, quad)
     }
 
+    // A part change may replace the timeline. Only a visible stage needs its bar index.
+    private var indexedBeats: List<Beat>? = null
+    private var bars: List<Beat> = emptyList()
+
+    internal fun barPulse(now: Double): Float {
+        val beats = part.beats
+        if (beats !== indexedBeats) {
+            bars = beats.filter { it.bar >= 0 }
+            indexedBeats = beats
+        }
+        val k = bars.firstMatching { it.time > now } - 1
+        return if (k < 0) 0f else exp(-(now - bars[k].time) * 4).toFloat()
+    }
+
     /** The stage beside the neck and who stands on it: glTF models all, the built-in ones too. */
     protected fun stage(beat: Float, now: Double, time: Double, show: Show) {
         music.beat = beat
-        music.bar = part.beats.lastOrNull { it.time <= now && it.bar >= 0 }?.let { exp(-(now - it.time) * 4).toFloat() } ?: 0f
+        music.bar = barPulse(now)
         music.hit = lit.max().coerceIn(0f, 1f)
         music.heat = show.heat
         for (k in 0 until 5) {
@@ -404,6 +439,8 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         val power = when (grade) { Grade.BLAZING -> 1f; Grade.GREAT -> 0.8f; Grade.GOOD -> 0.6f; else -> 0.4f }
         shake[l] = max(shake[l], exp(-t * 6))
         lit[l] = max(lit[l], exp(-t * 7) * power)
+        // String motion and lighting still respond when particles are disabled.
+        if (amount <= 0f) return
         val paint = paint(n, c)
         val turn = seed + l
         val name = show1 ?: when (grade) { Grade.BLAZING -> BEST[turn % BEST.size]; Grade.GREAT -> FINE[turn % FINE.size]; else -> PLAIN[turn % PLAIN.size] }
@@ -428,7 +465,10 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
     }
 
     /** A held note is let go when it ends. */
-    protected fun release(n: Note, c: FloatArray, t: Float, seed: Int) { effects["release"]?.draw(spray, px(n), line, t, seed, paint(n, c), 1f, amount, reach, py(n)) }
+    protected fun release(n: Note, c: FloatArray, t: Float, seed: Int) {
+        if (amount <= 0f) return
+        effects["release"]?.draw(spray, px(n), line, t, seed, paint(n, c), 1f, amount, reach, py(n))
+    }
 
     /** How much of a note is left once it is past. */
     protected fun fade(z: Float) = if (z < line) max(0f, 1 + (z - line) / 2.4f) else 1f
@@ -440,22 +480,40 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         return Paint(c, look.a, look.b, look.c).also { stringPaints[n.string] = it }
     }
 
+    /** Where the last passes struck each note: a dot nearer than it is early, further late. Rushing shows as a drift. */
+    protected fun landed(k: Int, s: Strike, z: Float, show: Show, offset: Float) {
+        val marks = show.landed.getOrNull(k) ?: return
+        if (marks.isEmpty()) return
+        val first = max(0, marks.size - 5)
+        for (i in s.notes.indices) {
+            val x = px(s.notes[i]) + offset
+            for (j in first until marks.size) {
+                val ms = marks[j]
+                under.light(x + 0.11f * (j - first), 0.04f, z - (ms / 1000 * pace / show.speed.toFloat()),
+                    0, if (abs(ms) < 45) GREEN else AMBER, 1.6f, 0.10f, 0.10f)
+            }
+        }
+    }
+
     protected fun burstHeld(n: Note, c: FloatArray, now: Double, seed: Int) {
-        if (show1 != null) return
+        if (show1 != null || amount <= 0f) return
         effects[HELD[seed % HELD.size]]?.keep(spray, px(n), line, now, 0.4f, seed, paint(n, c), 1f, amount, reach, py(n))
         if (n.bend > 0) effects["ribbon-fire"]?.keep(spray, px(n), line, now, 0.4f, seed, paint(n, c), 1f, amount, reach, py(n))
     }
 
     /** A slip is shown small and low, and is over before the next note matters. */
     protected fun lost(n: Note, c: FloatArray, t: Float, seed: Int) {
-        if (show1 != null) return
+        if (show1 != null || amount <= 0f) return
         effects["sag"]?.draw(spray, px(n), line, t, seed, paint(n, c), 1f, 1f, reach / 2.1f, py(n))
         effects[LOST[seed % LOST.size]]?.draw(spray, px(n), line, t, seed, paint(n, c), 1f, 1f, reach / 2.1f, py(n))
     }
 
+    private val sections = Timeline<Section> { it.start }
+    private val tones = Timeline<ToneChange> { it.time }
+
     /** What the streak, overdrive, the song and its end add, apart from single notes. */
     protected fun moments(now: Double, time: Double, show: Show) {
-        if (show1 != null) return
+        if (show1 != null || amount <= 0f) return
         val p = momentPaint
         fun once(name: String, at: Double, x: Float = 0f, z: Float = 0f, reach: Float = this.reach) { effects[name]?.draw(spray, x, z + line, ((now - at) / show.speed).toFloat(), (at * 100).toInt(), p, 1f, amount, reach) }
         fun on(name: String, x: Float = 0f, z: Float = 0f, every: Float = 1f, seed: Int = 0, reach: Float = this.reach) { effects[name]?.keep(spray, x, z + line, time, every, seed, p, 1f, amount, reach) }
@@ -494,10 +552,8 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         }
         if (heard == 10 && missed >= 5) for (s in intArrayOf(-1, 1)) on("red-edge", s * side, 1f, 0.6f, s + 11)
         if (run > 0 && run % 50 == 0) {
-            for (k in past - 1 downTo 0) if (show.grades[k] != null) {
-                once("confetti", show.at[k], z = 4f)
-                break
-            }
+            val k = show.grades.lastGradedBefore(past)
+            if (k >= 0) once("confetti", show.at[k], z = 4f)
         }
 
         once("ignition", show.driveAt)
@@ -510,7 +566,7 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         }
         once("cool-down", show.driveEnd)
 
-        part.sections.lastOrNull { it.start <= now }?.let { s ->
+        sections.at(part.sections, now)?.let { s ->
             once("gate", s.start, z = 3f)
             if (run >= 20) for (e in intArrayOf(-1, 1)) once("pyro", s.start, e * (side + 1.6f), 5f)
             if (run >= 10) once("crowd-wave", s.start, z = 8f, reach = 1f)
@@ -519,7 +575,7 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
             val back = past - 1
             if (back > 0 && part.strikes[back].time - part.strikes[back - 1].end > 2) once("drop", part.strikes[back].time)
         }
-        part.tones.lastOrNull { it.time <= now }?.let { once("tone-shift", it.time) }
+        tones.at(part.tones, now)?.let { once("tone-shift", it.time) }
 
         if (show.ending.isNotEmpty()) {
             once("freeze", show.endAt, z = 1f)
@@ -529,7 +585,11 @@ abstract class Highway(protected val g: Gfx, var part: Part, protected val width
         }
     }
 
+    // Hand ranges can extend beyond the largest playable note. Never clamp a label.
+    protected fun numberLabel(value: Int) = NUMBER_LABELS.getOrNull(value) ?: value.toString()
+
     companion object {
+        private val NUMBER_LABELS = Array(Feedpak.MAX_FRET + 1) { it.toString() }
         const val LANE = 1.5f
 
         const val HALF = LANE * Lanes.COUNT / 2 + 0.12f

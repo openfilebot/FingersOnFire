@@ -8,6 +8,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import fingersonfire.audio.*
 import fingersonfire.chart.Part
+import fingersonfire.chart.Timeline
 import fingersonfire.chart.ToneChange
 import fingersonfire.chart.Beat
 import fingersonfire.chart.fill
@@ -56,25 +57,10 @@ internal inline fun List<Beat>.crossedBar(before: Double, t: Double, visit: (Dou
 internal class SongTones(private val bank: Map<String, Tone>) {
     private val guitar = bank.values.firstOrNull { !it.forBass }
     private val bass = bank.values.firstOrNull { it.forBass } ?: Tone.BASS
-    private var checked: List<ToneChange>? = null
-    private var ordered = false
+    private val changes = Timeline<ToneChange> { it.time }
 
     fun at(part: Part, now: Double): Tone? {
-        val changes = part.tones
-        if (checked !== changes) {
-            ordered = (1 until changes.size).all { changes[it - 1].time <= changes[it].time }
-            checked = changes
-        }
-        val name = if (ordered) {
-            // Upper bound: the last change wins when several share a timestamp.
-            var lo = 0
-            var hi = changes.size
-            while (lo < hi) {
-                val mid = (lo + hi) ushr 1
-                if (changes[mid].time <= now) lo = mid + 1 else hi = mid
-            }
-            if (lo == 0) null else changes[lo - 1].name
-        } else changes.lastOrNull { it.time <= now }?.name
+        val name = changes.at(part.tones, now)?.name
         return (if (name != null) bank[name] else null) ?: if (part.info.bass) bass else guitar
     }
 }
@@ -255,7 +241,7 @@ internal class Play(private val d: Desk, private val song: Opened?, private val 
 
     /** The loop has come round: a clean road for the next pass. */
     private fun again() {
-        for (k in part.strikes.indices) if (part.strikes[k].time > now - 60) show.grades[k] = null
+        show.grades.clearAfter(part, now - 60)
         if (!whole) show.streak = 0
     }
 

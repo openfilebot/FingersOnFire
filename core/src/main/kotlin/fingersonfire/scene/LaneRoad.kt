@@ -20,6 +20,7 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
     private val neck = g.shader(Shaders.NECK_VS, Shaders.NECK_FS)
     private val laneTint = FloatArray(18)
     private val laneLit = FloatArray(6)
+    private val hands = Timeline<Hand> { it.start }
 
     private fun x(string: Int) = (Lanes.of(string, leftHanded) - 2.5f) * LANE
     override fun px(n: Note) = x(n.string)
@@ -80,9 +81,9 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             under.light(0f, 0.01f, z, 5, look.b, if (b.bar >= 0) 0.42f else 0.13f, HALF * 0.97f, if (b.bar >= 0) 0.06f else 0.035f)
         }
 
-        val hand = part.hands.lastOrNull { it.start <= now + 0.05 } ?: part.hands.firstOrNull()
-        val low = max(1, (hand?.fret ?: 1).let { if ((hand?.width ?: 4) >= ROWS) it else it })
-        val first = part.strikes.binarySearchBy(now - 1.2) { it.time }.let { if (it < 0) -it - 1 else it }
+        val hand = hands.at(part.hands, now + 0.05) ?: part.hands.firstOrNull()
+        val low = max(1, hand?.fret ?: 1)
+        val first = part.strikes.searchTime(now - 1.2) { it.time }.let { if (it < 0) -it - 1 else it }
         val end = part.strikes.firstMatching { it.time > now + seconds }
         for (k in end - 1 downTo max(0, first - 3)) {
             strike(k, part.strikes[k], now, show, low)
@@ -107,8 +108,9 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             batches[5].let { if (it.next()) it.put((a + b) / 2, 0.02f, z, (b - a) / 2 + 0.2f).put(0.55f, 0.6f, 0.75f, 0.5f).put(0.10f, 0.10f, fade(z), 0f) }
             s.shape?.name?.takeIf { it.isNotBlank() && !s.repeat && font.has(it) }?.let { sign(it, a - 0.95f, 0.3f, z, 0.5f, 1f, 1f, 1f, fade(z)) }
         }
-        if (grade == null) landed(k, s, z, show)
-        for (n in notes) {
+        if (grade == null) landed(k, s, z, show, 0.62f)
+        for (i in notes.indices) {
+            val n = notes[i]
             val c = look.strings[n.string]
             val end = ((s.time + n.sustain - now) * pace).toFloat()
             val held = hit && z <= 0f && end > 0f
@@ -116,7 +118,7 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
                 if (trailBatch.next()) trailBatch.put(x(n.string), max(0f, z), end, 0.30f).put(c[0], c[1], c[2], if (grade == null || hit) 1f else 0.25f)
                     .put((n.bend * 0.45).toFloat(), if (n.has(Tech.VIBRATO)) 0.16f else 0f, if (held) 1f else 0f, if (n.slideTo >= 0 || n.slideOff >= 0) 1f else 0f).put(0f, 0f, 0f, 0f)
                 val to = if (n.slideTo >= 0) n.slideTo else n.slideOff
-                if (to >= 0 && end > 0.4f) sign("$to", x(n.string), 0.35f, end, 0.46f, 1f, 1f, 1f, 0.85f * fade(end))
+                if (to >= 0 && end > 0.4f) sign(numberLabel(to), x(n.string), 0.35f, end, 0.46f, 1f, 1f, 1f, 0.85f * fade(end))
             }
             if (held) { shake[n.string] = 1f; lit[n.string] = max(lit[n.string], 0.8f); burstHeld(n, c, now, k) }
             if (hit && n.sustain > 0.3) release(n, c, ((now - s.time - n.sustain) / show.speed).toFloat(), k)
@@ -144,15 +146,9 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
         if (!lost) under.light(px, 0.02f, z, 0, c, (0.30f + 0.16f * approach) * seen, LANE * 0.62f, 1.0f)
         val top = y + (if (open) 0.12f else 0.24f) + 0.16f
         val size = if (n.fret > 9) 0.52f else 0.62f
-        if (n.has(Tech.MUTE)) sign("X", px, top, z, 0.6f, 1f, 1f, 1f, a) else sign("${n.fret}", px, top, z, size, 1f, 1f, 1f, a)
+        if (n.has(Tech.MUTE)) sign("X", px, top, z, 0.6f, 1f, 1f, 1f, a) else sign(numberLabel(n.fret), px, top, z, size, 1f, 1f, 1f, a)
         if (n.has(Tech.PALM_MUTE)) sign("PM", px, top - 0.05f, z - 0.72f, 0.26f, 0.8f, 0.85f, 1f, a * 0.9f)
         if (n.bend > 0) sign(if (n.bend % 2 == 0.0) "+${(n.bend / 2).toInt()}" else "+${(n.bend / 2).toInt()}/2".replace("+0/2", "1/2").replace("+1/2", "+1 1/2"), px, top + 0.62f, z, 0.34f, 1f, 0.9f, 0.5f, a)
-    }
-
-    /** Where the last passes struck each note: a dot before it is early, after it late. Rushing shows as a drift. */
-    private fun landed(k: Int, s: Strike, z: Float, show: Show) {
-        val marks = show.landed.getOrNull(k) ?: return
-        for (n in s.notes) marks.takeLast(5).forEachIndexed { i, ms -> under.light(x(n.string) + 0.62f + 0.11f * i, 0.04f, z - (ms / 1000 * pace / show.speed.toFloat()) , 0, if (abs(ms) < 45) GREEN else AMBER, 1.6f, 0.10f, 0.10f) }
     }
 
     /** The strike line: a plate on each string, waking as its note comes near. */
@@ -182,8 +178,8 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             val z = BOARD - r * ROW
             under.light(0f, 0.03f, z - ROW / 2, 5, look.b, 0.16f, HALF * 0.97f, 0.022f)
             val fret = low + r
-            val dot = fret % 12 in setOf(3, 5, 7, 9) || fret % 12 == 0
-            sign("$fret", -HALF - 0.42f, 0.05f, z, 0.36f, if (dot) 1f else 0.62f, if (dot) 0.95f else 0.66f, if (dot) 0.8f else 0.75f, if (dot) 1f else 0.7f, 0.5f)
+            val dot = when (fret % 12) { 0, 3, 5, 7, 9 -> true; else -> false }
+            sign(numberLabel(fret), -HALF - 0.42f, 0.05f, z, 0.36f, if (dot) 1f else 0.62f, if (dot) 0.95f else 0.66f, if (dot) 0.8f else 0.75f, if (dot) 1f else 0.7f, 0.5f)
         }
         under.light(0f, 0.03f, BOARD + ROW / 2, 5, look.b, 0.30f, HALF * 0.97f, 0.03f)
         var shown = 0
@@ -197,7 +193,8 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
             val wait = (s.time - now).toFloat()
             val k = (if (shown == 1) 1f else if (shown == 2) 0.34f else 0.13f) * show.seen(at)
             if (k == 0f) continue
-            for (n in s.notes) {
+            for (i in s.notes.indices) {
+                val n = s.notes[i]
                 val c = look.strings[n.string]
                 if (n.fret == 0) { over.light(x(n.string), 0.06f, BOARD + 0.02f, 1, c, 1.1f * k, 0.46f, 0.26f, 0f, 0.12f); continue }
                 val row = n.fret - low
@@ -206,7 +203,7 @@ class LaneRoad(g: Gfx, part: Part, width: Int, height: Int, gear: Gear, strings:
                 over.light(x(n.string), 0.06f, z, 3, c, (if (inside) 1.7f else 0.8f) * k, LANE * 0.42f, ROW * 0.44f, 0f, (1 - wait / 1.0f).coerceIn(0f, 1f))
                 if (shown == 1) {
                     val f = if (n.finger > 0) n.finger else 0
-                    if (!inside) sign(if (row < 0) "<${n.fret}" else ">${n.fret}", x(n.string), 0.1f, z, 0.4f, 1f, 1f, 1f, 1f) else if (f > 0) sign("$f", x(n.string), 0.1f, z, 0.38f, 1f, 1f, 1f, 0.95f)
+                    if (!inside) sign(if (row < 0) "<${n.fret}" else ">${n.fret}", x(n.string), 0.1f, z, 0.4f, 1f, 1f, 1f, 1f) else if (f > 0) sign(numberLabel(f), x(n.string), 0.1f, z, 0.38f, 1f, 1f, 1f, 0.95f)
                 }
             }
         }

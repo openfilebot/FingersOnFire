@@ -93,7 +93,8 @@ class Paint(val string: FloatArray, val a: FloatArray, val b: FloatArray, val c:
  */
 fun Recipe.draw(out: Lights, x: Float, z: Float, age: Float, seed: Int, paint: Paint, power: Float = 1f, amount: Float = 1f, reach: Float = 1f, y: Float = 0f) {
     if (age < 0 || age > seconds) return
-    layers.forEachIndexed { n, l ->
+    for (n in layers.indices) {
+        val l = layers[n]
         val colour = paint.of(l.colour)
         val count = if (l.count < 4) l.count else max(1, (l.count * amount).toInt())
         for (i in 0 until count) {
@@ -105,19 +106,24 @@ fun Recipe.draw(out: Lights, x: Float, z: Float, age: Float, seed: Int, paint: P
             // One particle goes straight up; many fan out evenly, with a little chance in it.
             val angle = if (count == 1) l.turn else ((i + h1) / count * 2 - 1) * l.spread + l.turn
             val v = l.speed[0] + (l.speed[1] - l.speed[0]) * h2
-            val far = if (l.drag > 0) v * (1 - exp(-l.drag * t)) / l.drag else v * t
+            val decay = if (l.drag > 0) exp(-l.drag * t) else 1f
+            val far = if (l.drag > 0) v * (1 - decay) / l.drag else v * t
+            val sine = sin(angle)
+            val cosine = cos(angle)
             val drift = l.sway * sin(t * 6 + h3 * 6.3f) * q
-            val px = x + ((if (count == 1) 0f else (h3 * 2 - 1) * l.wide) + sin(angle) * far + drift) * reach
+            val px = x + ((if (count == 1) 0f else (h3 * 2 - 1) * l.wide) + sine * far + drift) * reach
             // What lies flat stays on the road, whatever the height of the note.
-            val py = (l.high + cos(angle) * far - l.fall * t * t / 2) * reach + if (l.stand == 0) 0f else y
+            val py = (l.high + cosine * far - l.fall * t * t / 2) * reach + if (l.stand == 0) 0f else y
             if (py < -0.05f && l.stand == 1) continue
             val pz = z + (l.away * h2 + l.depth * (h4 * 2 - 1) * t) * reach
             // What lies flat on the neck grows less, or it would cover the next strings.
             val s = (l.size[0] + (l.size[1] - l.size[0]) * q) * if (l.stand == 0) 1 + (reach - 1) * 0.35f else reach
             val blink = if (l.flicker > 0) 1 - l.flicker * (0.5f + 0.5f * sin(t * 70 + h1 * 30)) else 1f
             // Streaks point the way they fly.
-            val vy = cos(angle) * v * exp(-l.drag * t) - l.fall * t
-            val turn = if (l.shape == 4 && v > 0) -kotlin.math.atan2(sin(angle) * v * exp(-l.drag * t), vy) else l.spin * t + (if (l.spin != 0f) h1 * 6.3f else 0f)
+            val turn = if (l.shape == 4 && v > 0) {
+                val vy = cosine * v * decay - l.fall * t
+                -kotlin.math.atan2(sine * v * decay, vy)
+            } else l.spin * t + (if (l.spin != 0f) h1 * 6.3f else 0f)
             out.add(px, py, pz, l.shape, colour, l.light * power * (1 - q).pow(l.fade) * blink, s, s * l.long, turn, l.detail, l.stand.toFloat())
         }
     }

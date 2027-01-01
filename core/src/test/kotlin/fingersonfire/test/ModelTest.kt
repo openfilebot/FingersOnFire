@@ -13,6 +13,20 @@ import fingersonfire.scene.Worn
 private val DEMO = File("../godot-jvm-3d-demo-main/demo")
 
 val modelTest = suite("models") {
+    case("pose matrix products preserve ordered float accumulation") {
+        val random = java.util.Random(334)
+        val out = FloatArray(16)
+        repeat(256) { pass ->
+            val a = FloatArray(16) { if (pass == 0) -0f else random.nextFloat() * 8 - 4 }
+            val b = FloatArray(16) { if (pass == 0) 1f else random.nextFloat() * 8 - 4 }
+            Mat4.timesInto(a, b, out)
+            for (i in out.indices) {
+                var expected = 0f
+                for (k in 0..3) expected += a[k * 4 + i % 4] * b[i / 4 * 4 + k]
+                same(expected.toRawBits(), out[i].toRawBits())
+            }
+        }
+    }
     case("stage anchors track animated parents and live music in model order") {
         val model = Gltf.open("""{"asset":{"version":"2.0"},"nodes":[
             {"children":[1,2,3,4,5]},
@@ -72,7 +86,7 @@ val modelTest = suite("models") {
         val model = Gltf.open(StormArena.make())
         val pose = Pose(model)
         val clip = model.clips.firstOrNull()
-        val swell: (Node) -> Float = { if (it.react == "thump") 1.05f else 1f }
+        val swell = Pose.Swell { if (it.react == "thump") 1.05f else 1f }
         repeat(500) { pose.set(clip, it / 60f, swell) }
         val bean = (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)
             ?.takeIf { it.isThreadAllocatedMemorySupported && it.isThreadAllocatedMemoryEnabled }
@@ -84,6 +98,14 @@ val modelTest = suite("models") {
         }
         val bytes = (bean?.currentThreadAllocatedBytes ?: 0L) - before
         println("        pose nodes=${model.nodes.size} hash=$fingerprint host bytes/pass=${if (bean == null) "n/a" else bytes / 1200}")
+        if (java.lang.Boolean.getBoolean("fof.poseBench")) {
+            val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+            if (clock.isCurrentThreadCpuTimeSupported && clock.isThreadCpuTimeEnabled) {
+                val start = clock.currentThreadCpuTime
+                repeat(12000) { pose.set(clip, it / 60f, swell) }
+                println("        pose CPU ns/pass=${(clock.currentThreadCpuTime - start) / 12000}")
+            }
+        }
     }
     case("stage draw allocation sample with changing light levels") {
         var hash = 0L

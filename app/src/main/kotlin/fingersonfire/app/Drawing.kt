@@ -153,7 +153,7 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
             val end = System.nanoTime()
             probe.submitted(Debug.threadCpuTimeNanos() - cpu, callback, timeline.expectedPresentationTimeNanos,
                 timeline.deadlineNanos, swap, end)
-            if (probe.count == probe.capacity || !g.playing) publish(g, pacing.refreshHz)
+            if (probe.count == probe.capacity || !g.playing) publish(g, pacing.refreshHz, continuous = g.playing)
         }
         after(g)
         if (pacing.sample(data.frameTimeNanos, g.playing) && scale > LEAST) {
@@ -172,9 +172,9 @@ class Drawing(private val view: SurfaceView, private val make: (Gfx) -> Game) : 
         if (view.holder.surface.isValid) open(view.holder.surface)
     }
 
-    private fun publish(g: Game, hz: Float) {
+    private fun publish(g: Game, hz: Float, continuous: Boolean = false) {
         val probe = g.profile ?: return
-        g.profile = null
+        g.profile = if (continuous) probe.nextWindow() else null
         if (probe.count == 0) return
         val mode = "${width}x$height hz=$hz requestedScale=$scale"
         view.post { Log.d(PROFILE, "$mode ${probe.summary()}") }

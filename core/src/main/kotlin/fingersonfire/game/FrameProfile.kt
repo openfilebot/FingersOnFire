@@ -1,7 +1,7 @@
 package fingersonfire.game
 
 /** Drawing-thread only. No per-frame samples allocated; publish only after detaching from Game. */
-class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolean = false) {
+class FrameProfile(val capacity: Int, private val refreshHz: Float = 60f, gpuEnabled: Boolean = false) {
     private val gpu = if (gpuEnabled) LongArray(capacity) else null
     private var gpuCount = 0
 
@@ -21,6 +21,8 @@ class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolea
     private val longGap = (1.5e9 / refreshHz).toLong()
     private var previousCallback = 0L
     private var previousTarget = 0L
+    private var hasPrevious = false
+    private var gapCount = 0
     private var longCallbacks = 0
     private var longTargets = 0
     private var lateEntry = 0
@@ -32,6 +34,16 @@ class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolea
     var count = 0
         private set
     private var deviceFrames = 0
+
+    /** Only a reporting boundary continues cadence. Surface, rate and play changes start fresh. */
+    fun nextWindow(): FrameProfile {
+        check(deviceFrames == capacity && count == capacity)
+        val next = FrameProfile(capacity, refreshHz, gpu != null)
+        next.previousCallback = previousCallback
+        next.previousTarget = previousTarget
+        next.hasPrevious = true
+        return next
+    }
 
     internal fun begin() {
         drawing = false
@@ -60,13 +72,14 @@ class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolea
      * Attribute a missed deadline to the first measured boundary already past it. */
     fun submitted(cpuNs: Long, callback: Long, target: Long, deadline: Long, swapStart: Long, swapEnd: Long) {
         if (deviceFrames == count) return
-        if (deviceFrames > 0) {
-            val i = deviceFrames - 1
+        if (hasPrevious) {
+            val i = gapCount++
             callbackGap[i] = callback - previousCallback
             targetGap[i] = target - previousTarget
             if (callbackGap[i] > longGap) longCallbacks++
             if (targetGap[i] > longGap) longTargets++
         }
+        hasPrevious = true
         previousCallback = callback
         previousTarget = target
         cpu[deviceFrames] = cpuNs
@@ -89,7 +102,7 @@ class FrameProfile(val capacity: Int, refreshHz: Float = 60f, gpuEnabled: Boolea
         val base = "n=$count us p50/95/99 update=${us(update)} draw+ui=${us(draw)} game=${us(frame)}" +
             (if (preparedFrames == count) " roadPrep=${us(prep)} otherDraw+ui=${us(remaining)}" else "")
         if (deviceFrames != count) return base
-        return "$base callbackGap=${us(callbackGap, count - 1)} expectedGap=${us(targetGap, count - 1)}" +
+        return "$base callbackGap=${us(callbackGap, gapCount)} expectedGap=${us(targetGap, gapCount)}" +
             (if (gpu == null) " gpu=unavailable" else " gpuElapsed=${us(gpu, gpuCount)} gpuSamples=$gpuCount/$count") +
             " longCallbacks=$longCallbacks longExpected=$longTargets" +
             " lateAtEntry=$lateEntry lateDuringDraw=$lateDraw lateDuringSwap=$lateSwap" +
