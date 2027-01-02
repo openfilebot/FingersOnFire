@@ -71,7 +71,7 @@ android {
 
 // One library and what it needs: published content is fetched and kept by foc-cache, and by nothing else.
 dependencies {
-    implementation("io.github.haven-hvn:foc-cache:0.11.1")
+    implementation("io.github.haven-hvn:foc-cache:0.17.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

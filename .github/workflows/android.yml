@@ -31,11 +31,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: openfilebot/foc-local-first-android
-          # Pinned: this app requests foc-cache 0.11.1 (app/build.gradle.kts), and
-          # that exact version is only produced at this commit. Producer main has
-          # moved to 0.17.0, which publishes a different coordinate to mavenLocal
-          # and leaves 0.11.1 unresolvable. Bump both together when migrating.
-          ref: 8a8d10f92e4fba4c454b484518c5161df2eae419
           path: _deps/foc-local-first-android
 
       # The source of libhaven_vetkeys.so, which opens sealed content.
